@@ -1,5 +1,5 @@
-use wasm_shrink_fuzz::eh::{self, EhCase};
-use wasm_shrink_fuzz::seed_data;
+use wasm_minify_fuzz::eh::{self, EhCase};
+use wasm_minify_fuzz::seed_data;
 
 fn env(name: &str) -> Option<u64> {
     std::env::var(name).ok().map(|v| v.parse().expect(name))
@@ -26,7 +26,7 @@ fn eh_seeds() {
             continue;
         };
         match eh::check_case(&case) {
-            Ok(wasm_shrink_fuzz::Checked::Executed) => executed += 1,
+            Ok(wasm_minify_fuzz::Checked::Executed) => executed += 1,
             Ok(_) => (),
             Err(e) => failed.push(format!(
                 "seed {seed} {}: {e}",

@@ -1,4 +1,4 @@
-"""Measure wasm-shrink against wasm-opt over a corpus.
+"""Measure wasm-minify against wasm-opt over a corpus.
 
 usage: python3 -I scripts/measure.py [--configs a,b] [--out results.json] [--profile small|fast]
 
@@ -11,9 +11,9 @@ import argparse, json, os, re, statistics as st, subprocess, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = f"{HERE}/target/release/wasm-shrink"
+BIN = f"{HERE}/target/release/wasm-minify"
 SEC = re.compile(r'^\s+(custom "[^"]+"|\w+)\s+\|.*\|\s+(\d+) bytes')
-# Each config is the extra command line for wasm-shrink. Single passes run without
+# Each config is the extra command line for wasm-minify. Single passes run without
 # function reordering (the post-emit step) so each number is that pass alone.
 ALONE = ["--no-reorder"]
 CONFIGS = {

@@ -1,7 +1,7 @@
 //! Modules the optimizer once got wrong, each through the fuzzer's own check.
 
-use wasm_shrink::Pass;
-use wasm_shrink_fuzz::{Case, Checked, check_case};
+use wasm_minify::Pass;
+use wasm_minify_fuzz::{Case, Checked, check_case};
 
 /// Name, passes (empty for the default pipeline) and module.
 const CASES: &[(&str, &[Pass], &str)] = &[
@@ -271,9 +271,9 @@ fn scale() {
     for (name, passes, module) in cases {
         let wasm = wat::parse_str(format!("(module {module})")).unwrap();
         let start = std::time::Instant::now();
-        let out = wasm_shrink_fuzz::shrink(&wasm, passes, false, false).unwrap();
+        let out = wasm_minify_fuzz::shrink(&wasm, passes, false, false).unwrap();
         let time = start.elapsed();
-        if let Err(e) = wasm_shrink_fuzz::validate(&out.wasm) {
+        if let Err(e) = wasm_minify_fuzz::validate(&out.wasm) {
             panic!("{name}: {e}");
         }
         assert!(time.as_secs() < 30, "{name}: took {time:?}");

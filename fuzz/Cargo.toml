@@ -1,5 +1,5 @@
 [package]
-name = "wasm-shrink-fuzz-targets"
+name = "wasm-minify-fuzz-targets"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-wasm-shrink-fuzz = { path = "../crates/fuzz" }
+wasm-minify-fuzz = { path = "../crates/fuzz" }
 
 [[bin]]
 name = "shrink"

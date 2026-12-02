@@ -1,14 +1,14 @@
-//! wasm-shrink: the size-reducing parts of `wasm-opt -Oz`, as walrus passes.
+//! wasm-minify: the size-reducing parts of `wasm-opt -Oz`, as walrus passes.
 //!
-//! Usage: wasm-shrink IN.wasm -o OUT.wasm [--passes a,b,c] [--translate-to-exnref] [--no-reorder] [--quiet]
+//! Usage: wasm-minify IN.wasm -o OUT.wasm [--passes a,b,c] [--translate-to-exnref] [--no-reorder] [--quiet]
 //! (`--help` lists every option and pass.)
 //!
 //! With no `--passes`, the default pipeline runs. `--passes none` only
 //! round-trips the module through walrus (the baseline for measurements).
 //! The module is emitted with its most-used functions first (see
-//! [`wasm_shrink::most_used_first`]); `--no-reorder` keeps walrus's order.
+//! [`wasm_minify::most_used_first`]); `--no-reorder` keeps walrus's order.
 //! `--translate-to-exnref` first rewrites legacy exception handling as
-//! `try_table`/`throw_ref` (see [`wasm_shrink::passes::exnref`]).
+//! `try_table`/`throw_ref` (see [`wasm_minify::passes::exnref`]).
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use wasm_shrink::Pass;
+use wasm_minify::Pass;
 
 /// The size-reducing parts of `wasm-opt -Oz`, as walrus passes.
 #[derive(Parser)]
@@ -68,7 +68,7 @@ fn main() -> Result<()> {
         let record = reorder.clone();
         config.function_order(move |m, functions| {
             let t = Instant::now();
-            let saved = wasm_shrink::most_used_first(m, functions);
+            let saved = wasm_minify::most_used_first(m, functions);
             record[0].store(saved, Ordering::Relaxed);
             record[1].store(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         });
@@ -86,7 +86,7 @@ fn main() -> Result<()> {
     if translate_to_exnref {
         passes.insert(0, Pass::TranslateToExnref);
     }
-    wasm_shrink::gc(&mut m);
+    wasm_minify::gc(&mut m);
     for pass in passes {
         let t = Instant::now();
         let stats = pass.run(&mut m);
@@ -98,7 +98,7 @@ fn main() -> Result<()> {
             );
         }
     }
-    wasm_shrink::gc(&mut m);
+    wasm_minify::gc(&mut m);
     let out = m.emit_wasm();
     if !no_reorder && !quiet {
         eprintln!(

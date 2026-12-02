@@ -1,5 +1,5 @@
 [package]
-name = "wasm-shrink"
+name = "wasm-minify"
 description = "Size-reducing optimization passes for walrus modules"
 version.workspace = true
 edition.workspace = true

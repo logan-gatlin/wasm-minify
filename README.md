@@ -1,35 +1,35 @@
-# wasm-shrink
+# wasm-minify
 
 A small, fast replacement for `wasm-opt`'s size optimizations, built on [walrus](https://github.com/wasm-bindgen/walrus) and aimed at Rust/wasm-bindgen output (Cloudflare Workers built with `worker-build`).
 
-Over 47 Rust Worker projects, wasm-shrink's output is smaller than wasm-opt's on all but one, and wasm-shrink runs 5–7× faster:
+Over 47 Rust Worker projects, wasm-minify's output is smaller than wasm-opt's on all but one, and wasm-minify runs 5–7× faster:
 
-| profile | size: wasm-opt | size: wasm-shrink | wasm-shrink ≤ wasm-opt | time: wasm-opt | time: wasm-shrink |
+| profile | size: wasm-opt | size: wasm-minify | wasm-minify ≤ wasm-opt | time: wasm-opt | time: wasm-minify |
 |---|---|---|---|---|---|
 | small (opt-level `z`, vs `wasm-opt -Oz`) | −7.14% | **−8.69%** | 46/47 | 43 s | **8.3 s** (5.2× faster) |
 | fast (opt-level 3, vs `wasm-opt -O3`) | −8.51% | **−10.97%** | 47/47 | 90 s | **12 s** (7.5× faster) |
 
 Sizes are the median change in module size against the unoptimized build, not counting the name section. The name section and debug info ship separately from the module, so no pass is tuned for them. Names are still kept and stay correct for the output, as `wasm-opt --debuginfo` keeps them, and the same code comes out whether or not the input has names. On the one project where wasm-opt wins (axum-adapter, small), its output is 4 bytes smaller. Times are for the whole corpus, one file at a time on 16 cores; per project, the median run takes 0.26× as long as wasm-opt's on small and 0.18× on fast. In workerd, the shrunk bundles return the same responses as the originals, and runtime and startup time are unchanged. Run `python3 -I scripts/measure.py` to reproduce the size numbers. It needs `wasm-tools` on PATH and the bundles listed in `corpus/manifest.json`.
 
-Gzip is a different story. Without names, wasm-shrink's output compresses 1.05% (small) and 0.86% (fast) worse than its input, at the median, and worse than wasm-opt's output on most projects. Function reordering, `const-hoist`, `memory-packing` and `inline` each make the module smaller raw but larger after gzip; see their sections.
+Gzip is a different story. Without names, wasm-minify's output compresses 1.05% (small) and 0.86% (fast) worse than its input, at the median, and worse than wasm-opt's output on most projects. Function reordering, `const-hoist`, `memory-packing` and `inline` each make the module smaller raw but larger after gzip; see their sections.
 
 ## Usage
 
 ```
 cargo build --release
-target/release/wasm-shrink in.wasm -o out.wasm                       # default pipeline
-target/release/wasm-shrink in.wasm -o out.wasm --passes dedupe,inline
-target/release/wasm-shrink --help                                    # every option and pass
+target/release/wasm-minify in.wasm -o out.wasm                       # default pipeline
+target/release/wasm-minify in.wasm -o out.wasm --passes dedupe,inline
+target/release/wasm-minify --help                                    # every option and pass
 ```
 
 As a library:
 
 ```rust
 // Bytes in, bytes out.
-let out = wasm_shrink::shrink(&wasm)?;
+let out = wasm_minify::shrink(&wasm)?;
 
 // Or one pass at a time on a walrus::Module, with stats.
-use wasm_shrink::Pass;
+use wasm_minify::Pass;
 for pass in [Pass::Dedupe, Pass::Inline, Pass::Stackify] {
     let stats = pass.run(&mut module);
     println!("{pass}: {stats}");

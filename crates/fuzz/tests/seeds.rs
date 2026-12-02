@@ -1,4 +1,4 @@
-use wasm_shrink_fuzz::{Checked, check, seed_data as data};
+use wasm_minify_fuzz::{Checked, check, seed_data as data};
 
 fn env(name: &str) -> Option<u64> {
     std::env::var(name).ok().map(|v| v.parse().expect(name))

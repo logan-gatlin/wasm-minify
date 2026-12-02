@@ -5,7 +5,7 @@
 //!
 //! ```no_run
 //! let wasm = std::fs::read("in.wasm").unwrap();
-//! let out = wasm_shrink::shrink(&wasm).unwrap();
+//! let out = wasm_minify::shrink(&wasm).unwrap();
 //! ```
 //!
 //! To work on a module yourself, parse it with a config that
@@ -15,13 +15,13 @@
 //!
 //! ```no_run
 //! # let mut module = walrus::Module::default();
-//! use wasm_shrink::Pass;
-//! wasm_shrink::gc(&mut module);
+//! use wasm_minify::Pass;
+//! wasm_minify::gc(&mut module);
 //! for pass in Pass::DEFAULT {
 //!     let stats = pass.run(&mut module);
 //!     eprintln!("{pass}: {stats}");
 //! }
-//! wasm_shrink::gc(&mut module);
+//! wasm_minify::gc(&mut module);
 //! ```
 //!
 //! Output is deterministic: the same input always produces the same bytes,

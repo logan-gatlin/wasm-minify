@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
-use wasm_shrink::Pass;
+use wasm_minify::Pass;
 
 pub struct EhCase {
     pub wasm: Vec<u8>,
@@ -407,7 +407,7 @@ fn start() -> Worker {
         .stdout(Stdio::piped())
         .spawn()
         .expect("node runs");
-    let dir = std::env::temp_dir().join(format!("wasm-shrink-eh-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wasm-minify-eh-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     Worker {
         stdin: child.stdin.take().unwrap(),

@@ -1,11 +1,11 @@
 [package]
-name = "wasm-shrink-fuzz"
+name = "wasm-minify-fuzz"
 version.workspace = true
 edition.workspace = true
 publish = false
 
 [dependencies]
-wasm-shrink.workspace = true
+wasm-minify.workspace = true
 walrus.workspace = true
 arbitrary = "1.4"
 wasm-smith = { version = "0.245", features = ["wasmparser"] }

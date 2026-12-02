@@ -1,7 +1,7 @@
 use std::process::ExitCode;
-use wasm_shrink::Pass;
-use wasm_shrink_fuzz::eh::{self, EhCase};
-use wasm_shrink_fuzz::{Case, check_case};
+use wasm_minify::Pass;
+use wasm_minify_fuzz::eh::{self, EhCase};
+use wasm_minify_fuzz::{Case, check_case};
 
 const USAGE: &str = "usage:
   fuzz-case decode DATA -o IN.wasm      write the module a fuzz input generates and print its flags
@@ -43,14 +43,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
             for seed in 0..n {
                 let path = format!("{dir}/seed-{seed}");
-                std::fs::write(&path, wasm_shrink_fuzz::seed_data(seed))
+                std::fs::write(&path, wasm_minify_fuzz::seed_data(seed))
                     .map_err(|e| format!("{path}: {e}"))?;
             }
             Ok(ExitCode::SUCCESS)
         }
         [cmd, input, o, out] if cmd == "eh" && o == "-o" => {
             let data = match input.parse::<u64>() {
-                Ok(seed) => wasm_shrink_fuzz::seed_data(seed),
+                Ok(seed) => wasm_minify_fuzz::seed_data(seed),
                 Err(_) => read(input)?,
             };
             let case = EhCase::generate(&data).map_err(|e| e.to_string())?;
@@ -72,7 +72,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let mut cases = 0;
             let mut ends = std::collections::BTreeMap::new();
             for seed in 0..n {
-                let Ok(case) = Case::generate(&wasm_shrink_fuzz::seed_data(seed)) else {
+                let Ok(case) = Case::generate(&wasm_minify_fuzz::seed_data(seed)) else {
                     continue;
                 };
                 cases += 1;
@@ -81,7 +81,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     Err(_) => "Failed".into(),
                 };
                 *ends.entry(end).or_insert(0) += 1;
-                for p in wasm_shrink_fuzz::changed_by(&case.wasm) {
+                for p in wasm_minify_fuzz::changed_by(&case.wasm) {
                     hits[Pass::ALL.iter().position(|&q| q == p).unwrap()] += 1;
                 }
             }
@@ -97,7 +97,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         [cmd, wasm, passes, o, out] if cmd == "emit" && o == "-o" => {
             let passes = parse_passes(passes)?;
-            let shrunk = wasm_shrink_fuzz::shrink(&read(wasm)?, &passes, false, false)
+            let shrunk = wasm_minify_fuzz::shrink(&read(wasm)?, &passes, false, false)
                 .ok_or("walrus can't parse the module")?;
             std::fs::write(out, shrunk.wasm).map_err(|e| format!("{out}: {e}"))?;
             Ok(ExitCode::SUCCESS)
@@ -135,7 +135,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
 }
 
-fn verdict(r: Result<wasm_shrink_fuzz::Checked, String>) -> Result<ExitCode, String> {
+fn verdict(r: Result<wasm_minify_fuzz::Checked, String>) -> Result<ExitCode, String> {
     match r {
         Ok(status) => {
             println!("{status:?}");

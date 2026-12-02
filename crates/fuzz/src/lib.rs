@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
-use wasm_shrink::Pass;
+use wasm_minify::Pass;
 use wasmtime::{
     Engine, Extern, Func, GcHeapOutOfMemory, Linker, Store, StoreLimits, StoreLimitsBuilder, Tag,
     Trap, Val, ValType,
@@ -179,7 +179,7 @@ pub fn check_case(case: &Case) -> Result<Checked, String> {
         let round_trip = shrink(&case.wasm, &[], false, false).unwrap();
         let culprit = match run(&round_trip.wasm, &case.args, &skip)? {
             Some(t) if first_difference(&expected, &t).is_some() => "the walrus round trip",
-            _ => "wasm-shrink",
+            _ => "wasm-minify",
         };
         return Err(format!(
             "{culprit} changes behaviour\n{}",
@@ -260,7 +260,7 @@ pub fn shrink(wasm: &[u8], passes: &[Pass], reorder: bool, names: bool) -> Optio
     if reorder {
         let record = saved.clone();
         config.function_order(move |m, f| {
-            record.store(wasm_shrink::most_used_first(m, f), Ordering::Relaxed)
+            record.store(wasm_minify::most_used_first(m, f), Ordering::Relaxed)
         });
     }
     let mut m = config.parse(wasm).ok()?;
@@ -274,11 +274,11 @@ pub fn shrink(wasm: &[u8], passes: &[Pass], reorder: bool, names: bool) -> Optio
             m.locals.get_mut(id).name = Some(format!("{long}{i}"));
         }
     }
-    wasm_shrink::gc(&mut m);
+    wasm_minify::gc(&mut m);
     for &p in passes {
         p.run(&mut m);
     }
-    wasm_shrink::gc(&mut m);
+    wasm_minify::gc(&mut m);
     let wasm = m.emit_wasm();
     Some(Shrunk {
         wasm,

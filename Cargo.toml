@@ -1,14 +1,14 @@
 [workspace]
-members = ["crates/wasm-shrink", "crates/cli", "crates/fuzz"]
+members = ["crates/wasm-minify", "crates/cli", "crates/fuzz"]
 exclude = ["fuzz"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 
 [workspace.dependencies]
-wasm-shrink = { path = "crates/wasm-shrink" }
+wasm-minify = { path = "crates/wasm-minify" }
 # Unreleased on main after 0.28.0: no empty `else` arms (#336), visitors that
 # see each field once (#337) and a configurable function order (#342).
 walrus = { git = "https://github.com/wasm-bindgen/walrus", rev = "ed30b7ddb37a5e37576ff86e788d4d7a5302a9ac", features = ["parallel"] }
