@@ -1005,14 +1005,16 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "walrus"
-version = "0.28.0"
-source = "git+https://github.com/wasm-bindgen/walrus?rev=ed30b7ddb37a5e37576ff86e788d4d7a5302a9ac#ed30b7ddb37a5e37576ff86e788d4d7a5302a9ac"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66edfb5aaf62ab41ecf5ad14eb5baa6d443367e6e231648e073079b8b71981d7"
 dependencies = [
  "anyhow",
  "gimli 0.34.0",
  "id-arena",
  "log",
  "rayon",
+ "rustc-demangle",
  "walrus-macro",
  "wasm-encoder 0.245.1",
  "wasmparser 0.245.1",
@@ -1020,8 +1022,9 @@ dependencies = [
 
 [[package]]
 name = "walrus-macro"
-version = "0.26.0"
-source = "git+https://github.com/wasm-bindgen/walrus?rev=ed30b7ddb37a5e37576ff86e788d4d7a5302a9ac#ed30b7ddb37a5e37576ff86e788d4d7a5302a9ac"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0f2424640fc1b33330d462a22300e198287354fa305573cb6999aac4fbbb83"
 dependencies = [
  "heck",
  "proc-macro2",
