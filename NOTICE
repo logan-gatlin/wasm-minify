@@ -1,0 +1,6 @@
+wasm-minify
+Copyright (c) 2026 Cloudflare, Inc.
+
+This product includes software derived from Binaryen
+(https://github.com/WebAssembly/binaryen), Copyright WebAssembly Community
+Group participants, licensed under the Apache License, Version 2.0.

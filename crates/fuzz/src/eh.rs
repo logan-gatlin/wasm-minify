@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Cloudflare, Inc.
+// Licensed under the Apache 2.0 license found in the LICENSE file or at:
+//     https://opensource.org/licenses/Apache-2.0
+
 use arbitrary::{Result, Unstructured};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};

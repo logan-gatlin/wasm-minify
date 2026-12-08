@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Cloudflare, Inc.
+// Portions of this file are derived from Binaryen
+// (https://github.com/WebAssembly/binaryen), Copyright WebAssembly Community
+// Group participants, and have been modified.
+// Licensed under the Apache 2.0 license found in the LICENSE file or at:
+//     https://opensource.org/licenses/Apache-2.0
+
 //! Translate legacy exception handling (`try`, `catch`, `catch_all`,
 //! `delegate`, `rethrow`) to the exnref instructions (`try_table`,
 //! `throw_ref`), like binaryen's `--translate-to-exnref`. V8 rejects a module

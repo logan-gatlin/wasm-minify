@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Cloudflare, Inc.
+// Portions of this file are derived from Binaryen
+// (https://github.com/WebAssembly/binaryen), Copyright WebAssembly Community
+// Group participants, and have been modified.
+// Licensed under the Apache 2.0 license found in the LICENSE file or at:
+//     https://opensource.org/licenses/Apache-2.0
+
 //! The individual passes. Each module's `run` function (or functions) takes a
 //! [`walrus::Module`] and returns counts of what it changed. [`crate::Pass`]
 //! is usually the easier way to call them.
