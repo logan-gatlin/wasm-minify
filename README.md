@@ -2,6 +2,9 @@
 
 A small, fast replacement for `wasm-opt`'s size optimizations, built on [walrus](https://github.com/wasm-bindgen/walrus) and aimed at Rust/wasm-bindgen output (Cloudflare Workers built with `worker-build`).
 
+![Output size: wasm-minify vs wasm-opt](assets/size.svg)
+![Run time: wasm-minify vs wasm-opt](assets/speed.svg)
+
 Over 47 Rust Worker projects, wasm-minify's output is smaller than wasm-opt's on all but one, and wasm-minify runs 5–7× faster:
 
 | profile | size: wasm-opt | size: wasm-minify | wasm-minify ≤ wasm-opt | time: wasm-opt | time: wasm-minify |
