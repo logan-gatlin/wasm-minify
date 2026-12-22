@@ -986,6 +986,7 @@ name = "wasm-minify"
 version = "0.1.4"
 dependencies = [
  "rayon",
+ "rustc-hash",
  "walrus",
  "wasm-encoder 0.245.1",
  "wasmparser 0.245.1",

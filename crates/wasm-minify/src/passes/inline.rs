@@ -35,8 +35,8 @@
 //! explicit zeroing when the site is inside a loop, and then only for locals the
 //! callee might read before writing.
 
-use crate::util::{Uses, function_uses, leb_len, par_map};
-use std::collections::{HashMap, HashSet};
+use crate::util::{HashMap, HashSet, leb_len, local_ids, module_refs, par_map};
+use rayon::prelude::*;
 use walrus::ir::*;
 use walrus::{FunctionId, LocalFunction, LocalId, Module, ValType};
 
@@ -52,9 +52,15 @@ pub(crate) struct Snapshot {
     pub entry: InstrSeqId,
     pub seqs: HashMap<InstrSeqId, (InstrSeqType, Vec<Instr>)>,
     pub args: Vec<LocalId>,
+    pub facts: Facts,
+}
+
+/// What inlining needs to know about a callee body.
+#[derive(Default)]
+pub(crate) struct Facts {
     /// Non-argument locals, in first-use order.
     pub locals: Vec<LocalId>,
-    /// Locals that may be read before they are written.
+    /// Non-argument locals that may be read before they are written.
     maybe_uninit: HashSet<LocalId>,
     /// Some instruction branches to (or returns from) the entry block.
     branches_to_entry: bool,
@@ -84,7 +90,7 @@ pub(crate) fn children(instr: &Instr) -> Vec<InstrSeqId> {
     }
 }
 
-fn branch_targets(instr: &Instr) -> Vec<InstrSeqId> {
+pub(crate) fn branch_targets(instr: &Instr) -> Vec<InstrSeqId> {
     match instr {
         Instr::Br(b) => vec![b.block],
         Instr::BrIf(b) => vec![b.block],
@@ -120,7 +126,7 @@ pub(crate) fn local_of(instr: &Instr) -> Option<LocalId> {
 pub(crate) fn inlinable(f: &LocalFunction) -> bool {
     let mut stack = vec![(f.entry_block(), 0)];
     while let Some((s, depth)) = stack.pop() {
-        // [`Snapshot::take`] and [`copy_seq`] recurse once per level.
+        // [`Facts::of`] and [`copy_seq`] recurse once per level.
         if depth > crate::util::MAX_NESTING {
             return false;
         }
@@ -138,97 +144,73 @@ pub(crate) fn inlinable(f: &LocalFunction) -> bool {
 }
 
 impl Snapshot {
-    pub(crate) fn take(m: &Module, f: &LocalFunction) -> Snapshot {
+    pub(crate) fn take(f: &LocalFunction, facts: Facts) -> Snapshot {
         let entry = f.entry_block();
-        let mut seqs = HashMap::new();
-        let mut order = Vec::new();
+        let mut seqs = HashMap::default();
         let mut stack = vec![entry];
-        let mut branches_to_entry = false;
         while let Some(s) = stack.pop() {
             let seq = f.block(s);
             let instrs: Vec<Instr> = seq.instrs.iter().map(|(i, _)| i.clone()).collect();
-            for i in &instrs {
-                stack.extend(children(i));
-                if matches!(i, Instr::Return(_)) || branch_targets(i).contains(&entry) {
-                    branches_to_entry = true;
-                }
-            }
+            stack.extend(instrs.iter().flat_map(children));
             seqs.insert(s, (seq.ty, instrs));
-            order.push(s);
         }
-        // Locals in textual order, and which ones are written before any read
-        // on every path: a write in the entry block's top level, before any
-        // nested control flow that touches the local.
-        let args: HashSet<LocalId> = f.args.iter().copied().collect();
-        let mut locals = Vec::new();
-        let mut seen: HashSet<LocalId> = HashSet::new();
-        fn walk(
-            seqs: &HashMap<InstrSeqId, (InstrSeqType, Vec<Instr>)>,
-            s: InstrSeqId,
-            out: &mut Vec<LocalId>,
-        ) {
-            for i in &seqs[&s].1 {
-                if let Some(l) = local_of(i) {
-                    out.push(l);
-                }
-                for c in children(i) {
-                    walk(seqs, c, out);
-                }
-            }
-        }
-        let mut all = Vec::new();
-        walk(&seqs, entry, &mut all);
-        for l in all {
-            if !args.contains(&l) && seen.insert(l) {
-                locals.push(l);
-            }
-        }
-        let mut assigned: HashSet<LocalId> = HashSet::new();
-        let mut maybe_uninit: HashSet<LocalId> = HashSet::new();
-        for i in &seqs[&entry].1 {
-            match i {
-                Instr::LocalSet(s) => {
-                    assigned.insert(s.local);
-                }
-                Instr::LocalTee(t) => {
-                    assigned.insert(t.local);
-                }
-                Instr::LocalGet(g) if !assigned.contains(&g.local) => {
-                    maybe_uninit.insert(g.local);
-                }
-                _ => {
-                    for c in children(i) {
-                        let mut inner = Vec::new();
-                        walk(&seqs, c, &mut inner);
-                        for l in inner {
-                            if !assigned.contains(&l) {
-                                maybe_uninit.insert(l);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        maybe_uninit.retain(|l| !args.contains(l));
-        let _ = (m, order);
-        let written = seqs
-            .values()
-            .flat_map(|(_, is)| is.iter())
-            .filter_map(|i| match i {
-                Instr::LocalSet(x) => Some(x.local),
-                Instr::LocalTee(x) => Some(x.local),
-                _ => None,
-            })
-            .collect();
         Snapshot {
             entry,
             seqs,
             args: f.args.clone(),
-            locals,
-            maybe_uninit,
-            branches_to_entry,
-            written,
+            facts,
         }
+    }
+}
+
+impl Facts {
+    pub(crate) fn of(f: &LocalFunction) -> Facts {
+        struct Walk<'a> {
+            f: &'a LocalFunction,
+            args: HashSet<LocalId>,
+            seen: HashSet<LocalId>,
+            /// Locals written so far in the entry block's top level, so on
+            /// every path to what follows.
+            assigned: HashSet<LocalId>,
+            facts: Facts,
+        }
+        impl Walk<'_> {
+            fn seq(&mut self, s: InstrSeqId) {
+                let entry = self.f.entry_block();
+                for (i, _) in &self.f.block(s).instrs {
+                    if let Some(l) = local_of(i) {
+                        let write = !matches!(i, Instr::LocalGet(_));
+                        if write {
+                            self.facts.written.insert(l);
+                        }
+                        if !self.args.contains(&l) {
+                            if self.seen.insert(l) {
+                                self.facts.locals.push(l);
+                            }
+                            if write && s == entry {
+                                self.assigned.insert(l);
+                            } else if !self.assigned.contains(&l) {
+                                self.facts.maybe_uninit.insert(l);
+                            }
+                        }
+                    }
+                    self.facts.branches_to_entry |=
+                        matches!(i, Instr::Return(_)) || branch_targets(i).contains(&entry);
+                    for c in children(i) {
+                        self.seq(c);
+                    }
+                }
+            }
+        }
+        let mut walk = Walk {
+            f,
+            args: f.args.iter().copied().collect(),
+            seen: HashSet::default(),
+            assigned: HashSet::default(),
+            facts: Facts::default(),
+        };
+        walk.seq(f.entry_block());
+        walk.facts
     }
 }
 
@@ -269,16 +251,11 @@ fn zero_value(ty: ValType) -> Instr {
     }
 }
 
-fn knob(name: &str, default: i64) -> i64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
 /// Estimated size change (bytes) of inlining `g` everywhere and deleting it.
 ///
-/// `size` is (instruction bytes, body bytes) from [`crate::size::function`].
+/// `sites` is the number of calls, `in_loop_sites` how many of them are inside
+/// a loop. `size` is (instruction bytes, body bytes) from
+/// [`crate::size::function`].
 /// `arg_sets` is the number of `local.set`s that pop arguments, over all
 /// sites (arguments [`forwarded`] in place need none). `new_groups` is the
 /// number of local declaration groups the callers gain: one per caller and
@@ -286,35 +263,32 @@ fn knob(name: &str, default: i64) -> i64 {
 /// A callee's `return` becomes a `br` that is a byte longer. That is not
 /// counted: `branches` removes most of them, and counting them made the
 /// default pipeline's output larger.
-/// Without a snapshot this is an upper bound: it assumes no wrapper block and
-/// no zeroing of locals, which can only lower the gain. It is used to skip
-/// copying the bodies of functions that could never pay.
+/// Without `facts` this is an upper bound: it assumes no wrapper block and no
+/// zeroing of locals, which can only lower the gain. It is used to skip a
+/// closer look at functions that could never pay.
 #[allow(clippy::too_many_arguments)]
 fn gain(
     m: &Module,
     arg_sets: usize,
     new_groups: usize,
-    snap: Option<&Snapshot>,
-    uses: &Uses,
+    facts: Option<&Facts>,
+    sites: usize,
     (instr_bytes, body_len): (usize, usize),
     call_leb: usize,
     in_loop_sites: usize,
 ) -> Option<i64> {
     let call = 1 + call_leb as i64;
-    let n = uses.call_count() as i64;
+    let n = sites as i64;
     // Per site: the body and a block around it.
     let mut site = instr_bytes as i64;
     let mut zero = 0i64;
-    if let Some(snap) = snap {
-        if snap.branches_to_entry {
+    if let Some(facts) = facts {
+        if facts.branches_to_entry {
             site += 3;
         }
-        for l in &snap.maybe_uninit {
+        for l in &facts.maybe_uninit {
             zero += zero_bytes(m.locals.get(*l).ty())? as i64 + 2;
         }
-    }
-    if n > knob("WS_INLINE_MAX_SITES", i64::MAX) {
-        return None;
     }
     // Function-section entry, code-section length prefix, the body.
     let removed = 1 + leb_len(body_len as u64) as i64 + body_len as i64;
@@ -325,7 +299,7 @@ fn gain(
 /// The types of the function's own (non-parameter) locals, and how many
 /// locals it has with its parameters.
 fn locals_of(m: &Module, f: &LocalFunction) -> (HashSet<ValType>, usize) {
-    let mut own: HashSet<LocalId> = HashSet::new();
+    let mut own: HashSet<LocalId> = HashSet::default();
     let mut stack = vec![f.entry_block()];
     while let Some(s) = stack.pop() {
         for (i, _) in &f.block(s).instrs {
@@ -363,33 +337,35 @@ fn forwarded(
 /// A direct call site: (caller, sequence, index, inside a loop).
 type Site = (FunctionId, InstrSeqId, usize, bool);
 
-/// Every direct call site in the module, by callee, in one walk.
-fn all_sites(m: &Module) -> HashMap<FunctionId, Vec<Site>> {
-    // Walk callers in parallel, then merge in function order so each list is
-    // in the same order as a sequential walk.
-    let per_caller = par_map(m, |caller, f| {
-        let mut sites = Vec::new();
+/// The functions one function refers to.
+struct Refs {
+    /// Direct calls: the callee and where it is called.
+    calls: Vec<(FunctionId, Site)>,
+    /// Functions referred to in any other way.
+    pinned: Vec<FunctionId>,
+}
+
+impl Refs {
+    fn of(caller: FunctionId, f: &LocalFunction) -> Refs {
+        let mut refs = Refs {
+            calls: Vec::new(),
+            pinned: Vec::new(),
+        };
         let mut stack = vec![(f.entry_block(), false)];
         while let Some((s, in_loop)) = stack.pop() {
             for (k, (i, _)) in f.block(s).instrs.iter().enumerate() {
-                if let Instr::Call(c) = i {
-                    sites.push((c.func, (caller, s, k, in_loop)));
+                match i {
+                    Instr::Call(c) => refs.calls.push((c.func, (caller, s, k, in_loop))),
+                    Instr::ReturnCall(c) => refs.pinned.push(c.func),
+                    Instr::RefFunc(r) => refs.pinned.push(r.func),
+                    _ => {}
                 }
-                let is_loop = matches!(i, Instr::Loop(_));
-                for c in children(i) {
-                    stack.push((c, in_loop || is_loop));
-                }
+                let in_loop = in_loop || matches!(i, Instr::Loop(_));
+                stack.extend(children(i).into_iter().map(|c| (c, in_loop)));
             }
         }
-        sites
-    });
-    let mut out: HashMap<FunctionId, Vec<Site>> = HashMap::new();
-    for (_, sites) in per_caller {
-        for (g, site) in sites {
-            out.entry(g).or_default().push(site);
-        }
+        refs
     }
-    out
 }
 
 pub(crate) fn copy_seq(
@@ -481,7 +457,7 @@ fn inline_site(
         // never writes need no copy: the body reads `$x` directly. (Nothing in the
         // inlined body can write `$x`; it only touches its own fresh locals.)
         let caller_seq = &m.funcs.get(caller).kind.unwrap_local().block(seq).instrs;
-        let nf = forwarded(caller_seq, idx, &snap.args, Some(&snap.written));
+        let nf = forwarded(caller_seq, idx, &snap.args, Some(&snap.facts.written));
         let first_arg = idx - nf;
         let forwarded: HashMap<LocalId, LocalId> = (0..nf)
             .map(|j| {
@@ -491,8 +467,8 @@ fn inline_site(
                 (snap.args[snap.args.len() - nf + j], g.local)
             })
             .collect();
-        let mut locals = HashMap::new();
-        for &l in snap.args.iter().chain(&snap.locals) {
+        let mut locals = HashMap::default();
+        for &l in snap.args.iter().chain(&snap.facts.locals) {
             let mapped = match forwarded.get(&l) {
                 Some(&x) => x,
                 None => m.locals.add(m.locals.get(l).ty()),
@@ -500,9 +476,10 @@ fn inline_site(
             locals.insert(l, mapped);
         }
         let zero: Vec<(LocalId, ValType)> = if in_loop {
-            snap.locals
+            snap.facts
+                .locals
                 .iter()
-                .filter(|l| snap.maybe_uninit.contains(l))
+                .filter(|l| snap.facts.maybe_uninit.contains(l))
                 .map(|&l| (locals[&l], m.locals.get(l).ty()))
                 .collect()
         } else {
@@ -520,7 +497,7 @@ fn inline_site(
         let f = m.funcs.get_mut(caller).kind.unwrap_local_mut();
         let b = f.builder_mut();
         let wrapper = b.dangling_instr_seq(entry_ty).id();
-        let mut seq_map = HashMap::new();
+        let mut seq_map = HashMap::default();
         seq_map.insert(snap.entry, wrapper);
         copy_seq(snap, snap.entry, wrapper, b, &mut seq_map, &locals, wrapper);
 
@@ -537,7 +514,7 @@ fn inline_site(
             repl.push(zero_value(ty));
             repl.push(LocalSet { local: l }.into());
         }
-        if snap.branches_to_entry {
+        if snap.facts.branches_to_entry {
             repl.push(Block { seq: wrapper }.into());
         } else {
             let body = std::mem::take(b.instr_seq(wrapper).instrs_mut());
@@ -560,7 +537,7 @@ fn callee_first(
 ) -> Vec<FunctionId> {
     let set: HashSet<FunctionId> = cands.iter().copied().collect();
     // caller -> candidate callees, in a fixed order.
-    let mut callees: HashMap<FunctionId, Vec<FunctionId>> = HashMap::new();
+    let mut callees: HashMap<FunctionId, Vec<FunctionId>> = HashMap::default();
     for &g in cands {
         for site in &site_map[&g] {
             if set.contains(&site.0) {
@@ -578,7 +555,7 @@ fn callee_first(
         Done,
     }
     let mut mark: HashMap<FunctionId, Mark> = cands.iter().map(|&g| (g, Mark::New)).collect();
-    let mut cyclic: HashSet<FunctionId> = HashSet::new();
+    let mut cyclic: HashSet<FunctionId> = HashSet::default();
     let mut order = Vec::new();
     for &root in cands {
         if mark[&root] != Mark::New {
@@ -618,44 +595,71 @@ fn callee_first(
 pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
     let mut stats = Stats::default();
     // [`locals_of`] each caller, kept up to date as callees are inlined into it.
-    let mut caller_locals: HashMap<FunctionId, (HashSet<ValType>, usize)> = HashMap::new();
+    let mut caller_locals: HashMap<FunctionId, (HashSet<ValType>, usize)> = HashMap::default();
+    let mut refs: HashMap<FunctionId, Refs> = HashMap::default();
+    let module_refs = module_refs(m);
+    // The functions the last round inlined something into; none for the first
+    // round, which looks at every function.
+    let mut changed: Option<HashSet<FunctionId>> = None;
+    let mut call_leb = 0;
     for _ in 0..max_rounds {
         stats.rounds += 1;
-        let uses = function_uses(m);
-        let site_map = all_sites(m);
-        let call_leb = leb_len(m.funcs.iter().count() as u64);
+        // The estimate for every call depends on this.
+        let leb = leb_len(m.funcs.iter().count() as u64);
+        let all = std::mem::replace(&mut call_leb, leb) != leb;
+        let ids = local_ids(m);
+        let is_changed = |g: &FunctionId| changed.as_ref().is_none_or(|c| c.contains(g));
+        refs.par_extend(
+            ids.par_iter()
+                .filter(|g| is_changed(g))
+                .map(|&g| (g, Refs::of(g, m.funcs.get(g).kind.unwrap_local()))),
+        );
+        // In function order, so that every round sees the same thing.
+        let mut site_map: HashMap<FunctionId, Vec<Site>> = HashMap::default();
+        let mut pinned = module_refs.clone();
+        for g in &ids {
+            for &(callee, site) in &refs[g].calls {
+                site_map.entry(callee).or_default().push(site);
+            }
+            pinned.extend(&refs[g].pinned);
+        }
         // Candidates, by the snapshot-free upper bound on the gain.
         let cands: Vec<FunctionId> = par_map(m, |g, f| {
-            let u = uses.get(&g)?;
-            if u.pinned || u.calls.is_empty() || u.calls.contains_key(&g) || !inlinable(f) {
+            let sites = site_map.get(&g)?;
+            // The answer can only differ from last round's if the function or
+            // one of its callers has changed since.
+            if !(all || is_changed(&g) || sites.iter().any(|s| is_changed(&s.0))) {
                 return None;
             }
-            let loops = site_map[&g].iter().filter(|s| s.3).count();
+            if pinned.contains(&g) || sites.iter().any(|s| s.0 == g) || !inlinable(f) {
+                return None;
+            }
+            let loops = sites.iter().filter(|s| s.3).count();
             let size = crate::size::function(m, f, call_leb);
-            let arg_sets: usize = site_map[&g]
+            let arg_sets: usize = sites
                 .iter()
                 .map(|&(caller, seq, k, _)| {
                     let instrs = &m.funcs.get(caller).kind.unwrap_local().block(seq).instrs;
                     f.args.len() - forwarded(instrs, k, &f.args, None)
                 })
                 .sum();
-            (gain(m, arg_sets, 0, None, u, size, call_leb, loops)? > 0).then_some(())
+            (gain(m, arg_sets, 0, None, sites.len(), size, call_leb, loops)? > 0).then_some(())
         })
         .into_iter()
         .filter_map(|(g, ok)| ok.map(|_| g))
         .collect();
         let mut inlined = 0;
+        let mut touched: HashSet<FunctionId> = HashSet::default();
         // A callee turned down only for the local groups it would add gets a
         // second look at the end of the round: by then another callee may
         // have brought the same types to its callers.
         let mut queue = callee_first(&cands, &site_map);
         let mut waiting: Vec<FunctionId> = Vec::new();
-        let mut gone: HashSet<FunctionId> = HashSet::new();
+        let mut gone: HashSet<FunctionId> = HashSet::default();
         for second in [false, true] {
             for g in std::mem::take(&mut queue) {
                 let f = m.funcs.get(g).kind.unwrap_local();
                 // The body may have grown since the candidates were chosen.
-                let u = &uses[&g];
                 let sites = &site_map[&g];
                 // A caller inlined in the meantime took its calls along, to
                 // functions the list of sites does not have.
@@ -664,11 +668,11 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
                 }
                 let loops = sites.iter().filter(|s| s.3).count();
                 let size = crate::size::function(m, f, call_leb);
-                let snap = Snapshot::take(m, f);
+                let facts = Facts::of(f);
                 // Find the calls again: inlining other functions into the same
                 // caller has moved them within their sequence (sequences stay).
                 let mut groups: Vec<(FunctionId, InstrSeqId, bool, Vec<usize>)> = Vec::new();
-                let mut grouped: HashSet<(FunctionId, InstrSeqId)> = HashSet::new();
+                let mut grouped: HashSet<(FunctionId, InstrSeqId)> = HashSet::default();
                 for &(caller, seq, _, in_loop) in sites {
                     if !grouped.insert((caller, seq)) {
                         continue;
@@ -694,18 +698,18 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
                 // every argument that is not forwarded.
                 let ty = |l: &LocalId| m.locals.get(*l).ty();
                 let mut arg_sets = 0;
-                let mut added: HashMap<FunctionId, (HashSet<ValType>, usize)> = HashMap::new();
+                let mut added: HashMap<FunctionId, (HashSet<ValType>, usize)> = HashMap::default();
                 for (caller, seq, _, at) in &groups {
                     let instrs = &m.funcs.get(*caller).kind.unwrap_local().block(*seq).instrs;
                     let (types, count) = added
                         .entry(*caller)
-                        .or_insert_with(|| (snap.locals.iter().map(ty).collect(), 0));
+                        .or_insert_with(|| (facts.locals.iter().map(ty).collect(), 0));
                     for &k in at {
                         let copied =
-                            snap.args.len() - forwarded(instrs, k, &snap.args, Some(&snap.written));
+                            f.args.len() - forwarded(instrs, k, &f.args, Some(&facts.written));
                         arg_sets += copied;
-                        types.extend(snap.args[..copied].iter().map(ty));
-                        *count += copied + snap.locals.len();
+                        types.extend(f.args[..copied].iter().map(ty));
+                        *count += copied + facts.locals.len();
                     }
                 }
                 let mut new_groups = 0;
@@ -721,8 +725,8 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
                     m,
                     arg_sets,
                     new_groups,
-                    Some(&snap),
-                    u,
+                    Some(&facts),
+                    sites.len(),
                     size,
                     call_leb,
                     loops,
@@ -740,13 +744,17 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
                     have.0.extend(types);
                     have.1 += count;
                 }
+                let snap = Snapshot::take(f, facts);
                 for (caller, seq, in_loop, at) in groups {
+                    touched.insert(caller);
                     for &k in at.iter().rev() {
                         inline_site(m, caller, seq, k, in_loop, &snap);
                         stats.inlined_sites += 1;
                     }
                 }
                 m.funcs.delete(g);
+                refs.remove(&g);
+                touched.remove(&g);
                 gone.insert(g);
                 stats.inlined_functions += 1;
                 inlined += 1;
@@ -756,6 +764,7 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
         if inlined == 0 {
             break;
         }
+        changed = Some(touched);
     }
     stats
 }

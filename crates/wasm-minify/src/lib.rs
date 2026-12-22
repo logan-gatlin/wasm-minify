@@ -34,6 +34,7 @@
 //! Output is deterministic: the same input always produces the same bytes,
 //! even though the passes run in parallel.
 
+mod labels;
 pub mod passes;
 mod reorder;
 mod size;
@@ -54,6 +55,9 @@ use walrus::Module;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Pass {
+    /// Remove functions that are in a table but cannot be called from there
+    /// ([`dead_slots`]).
+    DeadSlots,
     /// Drop the zero bytes of active data segments ([`memory_packing`]).
     MemoryPacking,
     /// Replace calls to forwarding thunks with calls to their target ([`thunks`]).
@@ -72,10 +76,15 @@ pub enum Pass {
     AddrCse,
     /// Share identical code that ends in a terminator ([`tails::fold`]).
     FoldTails,
+    /// Share identical code before branches to the same place ([`fold_branches`]).
+    FoldBranches,
     /// Remove writes of a constant a local already holds ([`locals::redundant`]).
     RedundantSets,
     /// Keep a constant used many times in a local ([`const_hoist`]).
     ConstHoist,
+    /// Return a value from a block on the stack instead of in a local
+    /// ([`block_results`]).
+    BlockResults,
     /// Reuse locals whose lifetimes don't overlap, and remove writes that
     /// are never read ([`locals::coalesce`]).
     CoalesceLocals,
@@ -90,6 +99,7 @@ pub enum Pass {
 impl Pass {
     /// Every pass, once each.
     pub const ALL: &[Pass] = &[
+        Pass::DeadSlots,
         Pass::MemoryPacking,
         Pass::Thunks,
         Pass::Dedupe,
@@ -98,8 +108,10 @@ impl Pass {
         Pass::Branches,
         Pass::AddrCse,
         Pass::FoldTails,
+        Pass::FoldBranches,
         Pass::RedundantSets,
         Pass::ConstHoist,
+        Pass::BlockResults,
         Pass::CoalesceLocals,
         Pass::Stackify,
         Pass::TranslateToExnref,
@@ -107,6 +119,9 @@ impl Pass {
 
     /// The default pipeline, in order. Some passes appear twice.
     pub const DEFAULT: &[Pass] = &[
+        // First, so that no pass works on functions that then go, or counts
+        // them as callers.
+        Pass::DeadSlots,
         Pass::MemoryPacking,
         Pass::Thunks,
         Pass::Dedupe,
@@ -122,9 +137,14 @@ impl Pass {
         // well made the output larger. Branches also removes the dead code
         // inlining leaves.
         Pass::Branches,
+        Pass::FoldBranches,
         // Before const-hoist, which turns the constants into `local.get`s.
         Pass::RedundantSets,
         Pass::ConstHoist,
+        // Before stackify, which removes the write behind a block when a read
+        // follows. Running it before the second stackify as well saved 40
+        // bytes in 40 MB.
+        Pass::BlockResults,
         // Before coalesce-locals: stackify turns `local.set` into `local.tee`
         // where the stack can carry the value, and coalesce-locals then
         // removes the tees whose local is not read again.
@@ -138,6 +158,7 @@ impl Pass {
     /// The pass's command-line name, such as `coalesce-locals`.
     pub fn name(self) -> &'static str {
         match self {
+            Pass::DeadSlots => "dead-slots",
             Pass::MemoryPacking => "memory-packing",
             Pass::Thunks => "thunks",
             Pass::Dedupe => "dedupe",
@@ -146,8 +167,10 @@ impl Pass {
             Pass::Branches => "branches",
             Pass::AddrCse => "addr-cse",
             Pass::FoldTails => "fold-tails",
+            Pass::FoldBranches => "fold-branches",
             Pass::RedundantSets => "redundant-sets",
             Pass::ConstHoist => "const-hoist",
+            Pass::BlockResults => "block-results",
             Pass::CoalesceLocals => "coalesce-locals",
             Pass::Stackify => "stackify",
             Pass::TranslateToExnref => "translate-to-exnref",
@@ -160,6 +183,7 @@ impl Pass {
     /// without any: run [`gc`] before the first pass and after the last.
     pub fn run(self, m: &mut Module) -> Stats {
         match self {
+            Pass::DeadSlots => Stats::DeadSlots(dead_slots::run(m)),
             Pass::MemoryPacking => Stats::MemoryPacking(memory_packing::run(m)),
             Pass::Thunks => Stats::Thunks(thunks::run(m)),
             Pass::Dedupe => Stats::Dedupe(dedupe::run(m)),
@@ -168,8 +192,10 @@ impl Pass {
             Pass::Branches => Stats::Branches(branches::run(m)),
             Pass::AddrCse => Stats::AddrCse(addr_cse::run(m)),
             Pass::FoldTails => Stats::FoldTails(tails::fold(m)),
+            Pass::FoldBranches => Stats::FoldBranches(fold_branches::run(m)),
             Pass::RedundantSets => Stats::RedundantSets(locals::redundant(m)),
             Pass::ConstHoist => Stats::ConstHoist(const_hoist::run(m)),
+            Pass::BlockResults => Stats::BlockResults(block_results::run(m)),
             Pass::CoalesceLocals => Stats::CoalesceLocals(locals::coalesce(m)),
             Pass::Stackify => Stats::Stackify(locals::stackify(m)),
             Pass::TranslateToExnref => Stats::TranslateToExnref(exnref::run(m)),
@@ -215,6 +241,7 @@ impl std::error::Error for UnknownPass {}
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Stats {
+    DeadSlots(dead_slots::Stats),
     MemoryPacking(memory_packing::Stats),
     Thunks(thunks::Stats),
     Dedupe(dedupe::Stats),
@@ -223,8 +250,10 @@ pub enum Stats {
     Branches(branches::Stats),
     AddrCse(addr_cse::Stats),
     FoldTails(tails::Stats),
+    FoldBranches(fold_branches::Stats),
     RedundantSets(locals::RedundantStats),
     ConstHoist(const_hoist::Stats),
+    BlockResults(block_results::Stats),
     CoalesceLocals(locals::CoalesceStats),
     Stackify(locals::StackifyStats),
     TranslateToExnref(exnref::Stats),
@@ -233,16 +262,19 @@ pub enum Stats {
 impl fmt::Display for Stats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Stats::DeadSlots(s) => write!(f, "{s:?}"),
             Stats::MemoryPacking(s) => write!(f, "{s:?}"),
             Stats::Thunks(s) => write!(f, "{s:?}"),
             Stats::Dedupe(s) => write!(f, "{s:?}"),
             Stats::MergeSimilar(s) => write!(f, "{s:?}"),
             Stats::Inline(s) => write!(f, "{s:?}"),
             Stats::FoldTails(s) => write!(f, "{s:?}"),
+            Stats::FoldBranches(s) => write!(f, "{s:?}"),
             Stats::Branches(s) => write!(f, "{s:?}"),
             Stats::AddrCse(s) => write!(f, "{s:?}"),
             Stats::RedundantSets(s) => write!(f, "{s:?}"),
             Stats::ConstHoist(s) => write!(f, "{s:?}"),
+            Stats::BlockResults(s) => write!(f, "{s:?}"),
             Stats::CoalesceLocals(s) => write!(f, "{s:?}"),
             Stats::Stackify(s) => write!(f, "{s:?}"),
             Stats::TranslateToExnref(s) => write!(f, "{s:?}"),
@@ -326,6 +358,44 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(code(&named), code(&unnamed));
+    }
+
+    /// Nor may a config that leaves the name section out: `dedupe` and
+    /// `merge-similar` have to find each function in a module that has none.
+    #[test]
+    fn works_without_a_name_section() {
+        let twin = |name: &str| {
+            format!(
+                "(func (export \"{name}\") (param i32) (result i32)
+                   local.get 0  i32.load offset=8  i32.const 9  i32.mul)"
+            )
+        };
+        let similar = |name: &str, factor: i32| {
+            let loads = "local.get 0  i32.load offset=16  i32.add ".repeat(8);
+            format!(
+                "(func (export \"{name}\") (param i32) (result i32)
+                   local.get 0  i32.const {factor}  i32.mul {loads})"
+            )
+        };
+        let wat = format!(
+            "(module (memory 1) {} {} {} {})",
+            twin("a"),
+            twin("b"),
+            similar("c", 100000),
+            similar("d", 200000)
+        );
+        let wasm = wat::parse_str(&wat).unwrap();
+        for names in [true, false] {
+            let mut m = walrus::ModuleConfig::new()
+                .generate_name_section(names)
+                .parse(&wasm)
+                .unwrap();
+            let deduped = super::passes::dedupe::run(&mut m);
+            assert_eq!(deduped.removed, 1, "names: {names}");
+            let similar = super::passes::merge_similar::run(&mut m);
+            assert_eq!(similar.merged, 2, "names: {names}");
+            crate::test_util::emit(&mut m);
+        }
     }
 
     /// The whole pipeline on a function with something for most passes: the

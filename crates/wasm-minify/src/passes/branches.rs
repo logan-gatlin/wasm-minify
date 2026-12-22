@@ -18,13 +18,14 @@
 //!   branches to `$x` directly. Likewise a `br $b` becomes `unreachable` or
 //!   `return` when that is what follows `$b`. `fold-tails` leaves many of
 //!   these; the block usually ends up with no branches to it and is unwrapped.
+//! - `<cond> if  br $x  end` → `<cond> br_if $x`.
 //! - Instructions after one that never falls through are removed.
 //! - `block $b … <cond> if <A> br $b end <B> end` → `… <cond> if <A> else <B> end`:
 //!   the rest of the block becomes the `else` arm, and the `br` is not needed.
 //! - A block nothing branches to is unwrapped into its parent.
 
 use crate::stack::effect_with_br_if;
-use std::collections::{HashMap, HashSet};
+use crate::util::{HashMap, HashSet};
 use walrus::ir::*;
 use walrus::{LocalFunction, Module};
 
@@ -35,6 +36,7 @@ pub struct Stats {
     pub threaded: usize,
     pub trailing_br: usize,
     pub if_else: usize,
+    pub if_to_br_if: usize,
     pub unwrapped: usize,
 }
 
@@ -106,6 +108,55 @@ fn has_legacy_eh(f: &LocalFunction) -> bool {
     })
 }
 
+/// What [`function`] looks up about a function, from one walk over it.
+#[derive(Default)]
+struct Shape {
+    seqs: Vec<InstrSeqId>,
+    /// The bodies of loops, whose label is their start.
+    loops: HashSet<InstrSeqId>,
+    /// How many branches go to each sequence's label.
+    refs: HashMap<InstrSeqId, usize>,
+    /// Where each `block` is, and its body.
+    blocks: Vec<(InstrSeqId, usize, InstrSeqId)>,
+    /// Where each `if` is, and its arms.
+    ifs: Vec<(InstrSeqId, usize, InstrSeqId, InstrSeqId)>,
+    /// Some instruction comes after one that never falls through.
+    dead_code: bool,
+}
+
+impl Shape {
+    fn of(f: &LocalFunction) -> Shape {
+        let mut shape = Shape::default();
+        let mut stack = vec![f.entry_block()];
+        let mut to = Vec::new();
+        while let Some(s) = stack.pop() {
+            shape.seqs.push(s);
+            let instrs = &f.block(s).instrs;
+            for (k, (i, _)) in instrs.iter().enumerate() {
+                match i {
+                    Instr::Block(b) => shape.blocks.push((s, k, b.seq)),
+                    Instr::Loop(l) => {
+                        shape.loops.insert(l.seq);
+                    }
+                    Instr::IfElse(e) => shape.ifs.push((s, k, e.consequent, e.alternative)),
+                    _ => {}
+                }
+                targets(i, &mut to);
+                stack.extend(children(i));
+                shape.dead_code |= k + 1 < instrs.len() && crate::passes::tails::terminates(i);
+            }
+        }
+        for t in to {
+            *shape.refs.entry(t).or_default() += 1;
+        }
+        shape
+    }
+
+    fn refs(&self, label: InstrSeqId) -> usize {
+        self.refs.get(&label).copied().unwrap_or(0)
+    }
+}
+
 /// Stack height after `instrs`, or `None` if it cannot be tracked.
 fn height(
     m: &Module,
@@ -169,10 +220,11 @@ fn arity(m: &Module, f: &LocalFunction, s: InstrSeqId) -> (usize, usize) {
     }
 }
 
+/// One round over a function without legacy exception handling. Returns
+/// whether anything changed, so another round may find more.
 fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
     let mut changed = false;
-    // Loop bodies are branch targets at their start: a `br` there continues.
-    let is_loop = crate::stack::loops(f);
+    let mut shape = Shape::of(f);
     let entry = f.entry_block();
     let no_results = m.types.get(f.ty()).results().is_empty();
     // Jump threading. `next[b]` is what a branch to block `b` does next.
@@ -181,28 +233,23 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
         Unreachable,
         Return,
     }
-    let mut next: HashMap<InstrSeqId, Next> = HashMap::new();
-    for s in seqs(f) {
-        for w in f.block(s).instrs.windows(2) {
-            let Instr::Block(Block { seq: b }) = w[0].0 else {
-                continue;
-            };
-            if !matches!(f.block(b).ty, InstrSeqType::Simple(None)) {
-                continue;
-            }
-            let n = match &w[1].0 {
-                // The branch must carry nothing, as branches to `b` do.
-                Instr::Br(x)
-                    if x.block != b && crate::stack::label_arity(m, f, &is_loop, x.block) == 0 =>
-                {
-                    Next::Br(x.block)
-                }
-                Instr::Unreachable(_) => Next::Unreachable,
-                Instr::Return(_) if no_results => Next::Return,
-                _ => continue,
-            };
-            next.insert(b, n);
+    let mut next: HashMap<InstrSeqId, Next> = HashMap::default();
+    for &(s, k, b) in &shape.blocks {
+        if !matches!(f.block(b).ty, InstrSeqType::Simple(None)) {
+            continue;
         }
+        let n = match f.block(s).instrs.get(k + 1).map(|(i, _)| i) {
+            // The branch must carry nothing, as branches to `b` do.
+            Some(Instr::Br(x))
+                if x.block != b && crate::stack::label_arity(m, f, &shape.loops, x.block) == 0 =>
+            {
+                Next::Br(x.block)
+            }
+            Some(Instr::Unreachable(_)) => Next::Unreachable,
+            Some(Instr::Return(_)) if no_results => Next::Return,
+            _ => continue,
+        };
+        next.insert(b, n);
     }
     if !next.is_empty() {
         // Follow chains: each step leads to an enclosing label, so this ends.
@@ -212,7 +259,7 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
             }
             b
         };
-        for s in seqs(f) {
+        for &s in &shape.seqs {
             for (i, _) in &mut f.block_mut(s).instrs {
                 let before = stats.threaded;
                 let mut thread = |b: &mut InstrSeqId| {
@@ -248,39 +295,51 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
             }
         }
     }
+    // `if  br $x  end` → `br_if $x`. The `if` has no label of its own that the
+    // `br` could mean, and a `br_if` that carries values would leave them.
+    let mut ifs = false;
+    for &(s, k, then, alt) in &shape.ifs {
+        if let [(Instr::Br(b), _)] = f.block(then).instrs.as_slice()
+            && b.block != then
+            && b.block != alt
+            && f.block(alt).instrs.is_empty()
+            && matches!(f.block(then).ty, InstrSeqType::Simple(None))
+            && crate::stack::label_arity(m, f, &shape.loops, b.block) == 0
+        {
+            f.block_mut(s).instrs[k].0 = BrIf { block: b.block }.into();
+            stats.if_to_br_if += 1;
+            ifs = true;
+        }
+    }
+    changed |= ifs;
     // Code after an instruction that never falls through, such as the `br`
     // left behind a block once its branches are threaded past it.
-    crate::passes::tails::dce_function(f);
+    if changed || shape.dead_code {
+        crate::passes::tails::dce_function(f);
+        shape = Shape::of(f);
+    }
     // A `br` to the end of its own block, as the block's last instruction:
     // not needed when the stack already holds exactly the block's results.
-    for s in seqs(f) {
+    for &s in &shape.seqs {
         let instrs = &f.block(s).instrs;
         let n = instrs.len();
         let (params, results) = arity(m, f, s);
-        if !is_loop.contains(&s)
+        if !shape.loops.contains(&s)
             && matches!(instrs.last(), Some((Instr::Br(b), _)) if b.block == s)
-            && height_from(m, f, &is_loop, params, &instrs[..n - 1]) == Some(results)
+            && height_from(m, f, &shape.loops, params, &instrs[..n - 1]) == Some(results)
         {
             f.block_mut(s).instrs.pop();
+            *shape.refs.get_mut(&s).unwrap() -= 1;
             stats.trailing_br += 1;
             changed = true;
         }
     }
     // `block $b … if <A> br $b end <B> end`: `<B>` becomes the `else` arm
     // (an empty one when the `if` is the last thing in the block).
-    // How many branches target each sequence.
-    let mut refs: HashMap<InstrSeqId, usize> = HashMap::new();
-    for s in seqs(f) {
-        let mut t = Vec::new();
-        for (i, _) in &f.block(s).instrs {
-            targets(i, &mut t);
-        }
-        for x in t {
-            *refs.entry(x).or_default() += 1;
-        }
-    }
-    for b in seqs(f) {
-        if is_loop.contains(&b)
+    let mut moved = false;
+    for &b in &shape.seqs {
+        if shape.refs(b) == 0
+            || shape.loops.contains(&b)
             || b == entry
             || !matches!(f.block(b).ty, InstrSeqType::Simple(None))
         {
@@ -290,7 +349,7 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
         let Some((k, then, alt)) = instrs.iter().enumerate().find_map(|(k, (i, _))| match i {
             Instr::IfElse(e)
                 if f.block(e.alternative).instrs.is_empty()
-                    && refs.get(&e.consequent).is_none_or(|&n| n == 0)
+                    && shape.refs(e.consequent) == 0
                     && matches!(f.block(e.consequent).ty, InstrSeqType::Simple(None))
                     && matches!(f.block(e.consequent).instrs.last(), Some((Instr::Br(x), _)) if x.block == b) =>
             {
@@ -304,35 +363,47 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
         // anything pushed before the `if`: either nothing is there, or `<B>`
         // is balanced on its own.
         let then_len = f.block(then).instrs.len();
-        let ok = (height(m, f, &is_loop, &instrs[..k]) == Some(1)
-            || height(m, f, &is_loop, &instrs[k + 1..]) == Some(0))
-            && height(m, f, &is_loop, &f.block(then).instrs[..then_len - 1]) == Some(0);
+        let ok = (height(m, f, &shape.loops, &instrs[..k]) == Some(1)
+            || height(m, f, &shape.loops, &instrs[k + 1..]) == Some(0))
+            && height(m, f, &shape.loops, &f.block(then).instrs[..then_len - 1]) == Some(0);
         if !ok {
             continue;
         }
         let rest = f.block_mut(b).instrs.split_off(k + 1);
         f.block_mut(alt).instrs = rest;
         f.block_mut(then).instrs.pop();
-        *refs.get_mut(&b).unwrap() -= 1;
+        *shape.refs.get_mut(&b).unwrap() -= 1;
         stats.if_else += 1;
         changed = true;
+        moved = true;
     }
-    for s in seqs(f) {
+    if moved {
+        shape = Shape::of(f);
+    }
+    // Only these sequences have a block to unwrap or to turn into an `if`.
+    let parents: HashSet<InstrSeqId> = shape
+        .blocks
+        .iter()
+        .filter(|&&(_, _, b)| shape.refs(b) <= 1)
+        .map(|&(s, _, _)| s)
+        .collect();
+    for &s in &shape.seqs {
+        if !parents.contains(&s) {
+            continue;
+        }
         let mut j = 0;
         while j < f.block(s).instrs.len() {
             let Instr::Block(Block { seq: b }) = f.block(s).instrs[j].0 else {
                 j += 1;
                 continue;
             };
-            let r = refs.get(&b).copied().unwrap_or(0);
+            let r = shape.refs(b);
             if r == 0 {
                 // Nothing branches here: splice the body in place of the block.
                 let body = std::mem::take(&mut f.block_mut(b).instrs);
-                let n = body.len();
                 f.block_mut(s).instrs.splice(j..j + 1, body);
                 stats.unwrapped += 1;
                 changed = true;
-                let _ = n;
                 continue; // re-examine the spliced instructions
             }
             if r == 1 && matches!(f.block(b).ty, InstrSeqType::Simple(None)) {
@@ -342,7 +413,7 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
                     .iter()
                     .position(|(i, _)| matches!(i, Instr::BrIf(x) if x.block == b));
                 if let Some(k) = k
-                    && height(m, f, &is_loop, &f.block(b).instrs[..k]) == Some(1)
+                    && height(m, f, &shape.loops, &f.block(b).instrs[..k]) == Some(1)
                 {
                     let mut body = std::mem::take(&mut f.block_mut(b).instrs);
                     let rest = body.split_off(k + 1);
@@ -404,22 +475,25 @@ fn function(m: &Module, f: &mut LocalFunction, stats: &mut Stats) -> bool {
     changed
 }
 
-crate::sum_stats!(Stats: br_if_to_if, inverted, threaded, trailing_br, if_else, unwrapped);
+crate::sum_stats!(Stats: br_if_to_if, inverted, threaded, trailing_br, if_else, if_to_br_if, unwrapped);
+
+/// Clean up the branches of one function.
+pub(crate) fn simplify(m: &Module, f: &mut LocalFunction) -> Stats {
+    let mut stats = Stats::default();
+    if !has_legacy_eh(f) {
+        for _ in 0..4 {
+            if !function(m, f, &mut stats) {
+                break;
+            }
+        }
+    }
+    stats
+}
 
 pub fn run(m: &mut Module) -> Stats {
     let mut stats = Stats::default();
     // Each function is taken out so `m` can be read for types while it changes.
-    for (_, s) in crate::util::par_take(m, |m, _, f| {
-        let mut stats = Stats::default();
-        if !has_legacy_eh(f) {
-            for _ in 0..4 {
-                if !function(m, f, &mut stats) {
-                    break;
-                }
-            }
-        }
-        stats
-    }) {
+    for (_, s) in crate::util::par_take(m, |m, _, f| simplify(m, f)) {
         stats += s;
     }
     stats
@@ -446,6 +520,47 @@ mod tests {
         check(
             "block  local.get 0  br_if 0  i32.const 1  call $g  end",
             "local.get 0  i32.eqz  if  i32.const 1  call $g  end",
+        );
+    }
+
+    #[test]
+    fn an_if_around_a_branch_becomes_br_if() {
+        check(
+            "loop
+               i32.const 1  call $g
+               local.get 0  if  br 1  end
+               i32.const 2  call $g
+             end",
+            "loop
+               i32.const 1  call $g
+               local.get 0  br_if 0
+               i32.const 2  call $g
+             end",
+        );
+    }
+
+    #[test]
+    fn an_if_around_a_branch_with_a_value_stays() {
+        // `br_if` would leave the 7 on the stack when it does not branch.
+        let wat = "(module (func $f (param i32 i32) (result i32)
+             block (result i32)
+               i32.const 7
+               local.get 0
+               if (param i32) (result i32)  br 1  end
+               local.get 1  i32.add
+             end))";
+        assert_eq!(
+            run(wat, |m| {
+                super::run(m);
+            }),
+            flat(
+                "block (result i32)
+                   i32.const 7
+                   local.get 0
+                   if (type 0) (param i32) (result i32)  br 1  end
+                   local.get 1  i32.add
+                 end"
+            )
         );
     }
 

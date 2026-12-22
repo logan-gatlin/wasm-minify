@@ -20,11 +20,10 @@
 //! `inline` round folds single-caller thunks into their callers. The shared
 //! function gets no name, so the name section does not grow.
 
-use crate::passes::inline::{Snapshot, children, copy_seq, inlinable};
+use crate::passes::inline::{Facts, Snapshot, children, copy_seq, inlinable};
 use crate::size::sleb_len;
-use crate::util::{encode_functions, locals_that_fit};
+use crate::util::{HashMap, encode_functions, locals_that_fit};
 use rayon::prelude::*;
-use std::collections::HashMap;
 use walrus::ir::*;
 use walrus::{FunctionBuilder, FunctionId, LocalId, Module, ValType};
 use wasmparser::{BinaryReader, FunctionBody, Operator};
@@ -128,7 +127,7 @@ type Group = Vec<(FunctionId, Vec<K>, usize)>;
 pub fn run(m: &mut Module) -> Stats {
     let mut stats = Stats::default();
     let enc = encode_functions(m);
-    let mut groups: HashMap<(u32, Vec<u8>), Group> = HashMap::new();
+    let mut groups: HashMap<(u32, Vec<u8>), Group> = HashMap::default();
     let mut ids: Vec<_> = enc.bodies.keys().copied().collect();
     ids.sort();
     let shapes: Vec<_> = ids
@@ -187,7 +186,7 @@ pub fn run(m: &mut Module) -> Stats {
             continue;
         }
         // Build the shared function from the representative.
-        let mut snap = Snapshot::take(m, f);
+        let mut snap = Snapshot::take(f, Facts::of(f));
         let extra: Vec<LocalId> = differs
             .iter()
             .map(|&i| m.locals.add(members[0].1[i].ty()))
@@ -212,14 +211,14 @@ pub fn run(m: &mut Module) -> Stats {
         all_params.extend(differs.iter().map(|&i| members[0].1[i].ty()));
         let mut b = FunctionBuilder::new(&mut m.types, &all_params, &results);
         let body_id = b.func_body_id();
-        let mut locals: HashMap<LocalId, LocalId> = HashMap::new();
+        let mut locals: HashMap<LocalId, LocalId> = HashMap::default();
         let mut args = Vec::new();
         for &a in &snap.args {
             let n = m.locals.add(m.locals.get(a).ty());
             locals.insert(a, n);
             args.push(n);
         }
-        for &l in &snap.locals {
+        for &l in &snap.facts.locals {
             if !extra.contains(&l) {
                 locals.insert(l, m.locals.add(m.locals.get(l).ty()));
             }
@@ -228,7 +227,7 @@ pub fn run(m: &mut Module) -> Stats {
             locals.insert(e, e);
             args.push(e);
         }
-        let mut seq_map = HashMap::new();
+        let mut seq_map = HashMap::default();
         seq_map.insert(entry, body_id);
         copy_seq(
             &snap,

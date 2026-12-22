@@ -8,13 +8,13 @@
 //! Stack effects of walrus instructions, for passes that move instructions
 //! across block boundaries and need to know the operand-stack height.
 
-use std::collections::HashSet;
+use crate::util::HashSet;
 use walrus::ir::*;
 use walrus::{LocalFunction, Module};
 
 /// The loop bodies of `f`.
 pub fn loops(f: &LocalFunction) -> HashSet<InstrSeqId> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     let mut stack = vec![f.entry_block()];
     while let Some(s) = stack.pop() {
         for (i, _) in &f.block(s).instrs {

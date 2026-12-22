@@ -25,8 +25,7 @@
 
 use crate::passes::branches::children;
 use crate::size::sleb_len;
-use crate::util::{MAX_LOCALS, locals_that_fit};
-use std::collections::{HashMap, HashSet};
+use crate::util::{HashMap, HashSet, MAX_LOCALS, locals_that_fit};
 use walrus::ir::*;
 use walrus::{LocalFunction, LocalId, Module, ValType};
 
@@ -81,10 +80,10 @@ fn seqs(f: &LocalFunction) -> Vec<InstrSeqId> {
 
 /// The constants worth hoisting, in a fixed order. Reads only.
 fn plan(m: &Module, f: &LocalFunction) -> Vec<(ValType, u64)> {
-    let mut uses: HashMap<(ValType, u64), usize> = HashMap::new();
+    let mut uses: HashMap<(ValType, u64), usize> = HashMap::default();
     // Types that already have a non-parameter local: one more of the same
     // type is free to declare, a new type costs a 2-byte group.
-    let mut declared: HashSet<ValType> = HashSet::new();
+    let mut declared: HashSet<ValType> = HashSet::default();
     let mut instrs = 0;
     for s in seqs(f) {
         instrs += f.block(s).instrs.len();

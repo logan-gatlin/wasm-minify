@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/wasm-minify", "crates/cli", "crates/fuzz"]
+members = ["crates/wasm-minify", "crates/cli", "crates/program", "crates/fuzz"]
 exclude = ["fuzz"]
 resolver = "3"
 

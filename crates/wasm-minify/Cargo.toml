@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 walrus.workspace = true
 rayon = "1.11"
+rustc-hash = "2.1"
 wasmparser = "0.245"
 wasm-encoder = { version = "0.245", features = ["wasmparser"] }
 

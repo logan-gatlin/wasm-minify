@@ -13,8 +13,7 @@
 //! `$g` and the thunk becomes dead. Rust emits these for trait-object shims and
 //! `#[inline(never)]` wrappers that LLVM reduced to a tail forward.
 
-use crate::util::replace_functions;
-use std::collections::HashMap;
+use crate::util::{HashMap, replace_functions};
 use walrus::ir::Instr;
 use walrus::{FunctionId, FunctionKind, Module};
 
@@ -55,7 +54,7 @@ pub fn run(m: &mut Module) -> Stats {
         .collect();
     // Follow each chain to its end once. Taking an edge removes it, so a
     // cycle (a -> b -> a) stops at the function it started from, which stays.
-    let mut map = HashMap::new();
+    let mut map = HashMap::default();
     let mut path = Vec::new();
     for id in ids {
         let mut cur = id;

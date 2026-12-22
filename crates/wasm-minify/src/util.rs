@@ -9,12 +9,18 @@
 //! the encoded bytes of each function body, and the GC that runs around them.
 
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
-use walrus::ir::{Instr, Value, Visitor, VisitorMut, dfs_in_order, dfs_pre_order_mut};
+use rustc_hash::FxBuildHasher;
+use std::borrow::Cow;
+use walrus::ir::{Instr, Value, VisitorMut, dfs_pre_order_mut};
 use walrus::{
-    ConstExpr, ConstOp, ElementItems, ElementKind, ExportItem, FunctionId, FunctionKind,
-    GlobalKind, LocalFunction, Module,
+    ConstExpr, ConstOp, CustomSection, ElementItems, ElementKind, ExportItem, FunctionId,
+    GlobalKind, IdsToIndices, ImportKind, LocalFunction, LocalId, Module,
 };
+
+/// Maps and sets with a fast hash, the same in every run. It can be made to
+/// collide, which a build tool does not have to defend against.
+pub type HashMap<K, V> = std::collections::HashMap<K, V, FxBuildHasher>;
+pub type HashSet<K> = std::collections::HashSet<K, FxBuildHasher>;
 
 /// Local function ids, in the module's own order.
 pub fn local_ids(m: &Module) -> Vec<FunctionId> {
@@ -180,89 +186,45 @@ pub fn gc(m: &mut Module) {
     }
 }
 
-/// How each function is used.
-#[derive(Default, Clone, Debug)]
-pub struct Uses {
-    /// Direct `call` sites, as (caller, count).
-    pub calls: HashMap<FunctionId, usize>,
-    /// Any use that is not a direct `call`: `ref.func`, `return_call`, tables,
-    /// exports, globals, the start function.
-    pub pinned: bool,
-}
-
-impl Uses {
-    pub fn call_count(&self) -> usize {
-        self.calls.values().sum()
+/// The functions a constant expression refers to.
+pub fn expr_refs(expr: &ConstExpr) -> Vec<FunctionId> {
+    match expr {
+        ConstExpr::RefFunc(f) => vec![*f],
+        ConstExpr::Extended(ops) => ops
+            .iter()
+            .filter_map(|op| match op {
+                ConstOp::RefFunc(f) => Some(*f),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
     }
 }
 
-pub fn function_uses(m: &Module) -> HashMap<FunctionId, Uses> {
-    // Per function, in parallel: every function it refers to, and whether the
-    // reference is a direct `call`.
-    struct Collect(Vec<(FunctionId, bool)>);
-    impl<'i> Visitor<'i> for Collect {
-        fn visit_instr(&mut self, instr: &'i Instr, _: &'i walrus::InstrLocId) {
-            match instr {
-                Instr::Call(c) => self.0.push((c.func, true)),
-                Instr::ReturnCall(c) => self.0.push((c.func, false)),
-                Instr::RefFunc(r) => self.0.push((r.func, false)),
-                _ => {}
-            }
-        }
-    }
-    let refs = par_map(m, |_, f| {
-        let mut c = Collect(Vec::new());
-        dfs_in_order(&mut c, f, f.entry_block());
-        c.0
-    });
-    let mut uses: HashMap<FunctionId, Uses> = HashMap::new();
-    for (caller, refs) in refs {
-        for (g, call) in refs {
-            let u = uses.entry(g).or_default();
-            if call {
-                *u.calls.entry(caller).or_default() += 1;
-            } else {
-                u.pinned = true;
-            }
-        }
-    }
-    let mut pin = |f: FunctionId| uses.entry(f).or_default().pinned = true;
-    fn expr_refs(expr: &ConstExpr, pin: &mut impl FnMut(FunctionId)) {
-        match expr {
-            ConstExpr::RefFunc(f) => pin(*f),
-            ConstExpr::Extended(ops) => {
-                for op in ops {
-                    if let ConstOp::RefFunc(f) = op {
-                        pin(*f);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    for expr in m.tables.iter().filter_map(|t| t.init.as_ref()) {
-        expr_refs(expr, &mut pin);
+/// Every function the module refers to outside of function bodies: from
+/// tables, exports, globals and the start function.
+pub fn module_refs(m: &Module) -> HashSet<FunctionId> {
+    let mut out: HashSet<FunctionId> = m.start.into_iter().collect();
+    for t in m.tables.iter() {
+        out.extend(t.init.iter().flat_map(expr_refs));
     }
     for el in m.elements.iter() {
         match &el.items {
-            ElementItems::Functions(fs) => fs.iter().for_each(|f| pin(*f)),
-            ElementItems::Expressions(_, es) => es.iter().for_each(|e| expr_refs(e, &mut pin)),
+            ElementItems::Functions(fs) => out.extend(fs),
+            ElementItems::Expressions(_, es) => out.extend(es.iter().flat_map(expr_refs)),
         }
     }
     for ex in m.exports.iter() {
         if let ExportItem::Function(f) = ex.item {
-            pin(f);
+            out.insert(f);
         }
     }
     for g in m.globals.iter() {
         if let GlobalKind::Local(e) = &g.kind {
-            expr_refs(e, &mut pin);
+            out.extend(expr_refs(e));
         }
     }
-    if let Some(s) = m.start {
-        pin(s);
-    }
-    uses
+    out
 }
 
 /// The encoded form of every local function, as walrus would emit it now.
@@ -273,21 +235,42 @@ pub struct Encoded {
     pub index: HashMap<FunctionId, u32>,
 }
 
-/// Emit the module once and read each function body back.
-///
-/// Functions are matched to their emitted index by temporarily giving each a
-/// unique name and reading the name section; the real names are restored.
-pub fn encode_functions(m: &mut Module) -> Encoded {
-    let ids: Vec<FunctionId> = m.funcs.iter().map(|f| f.id()).collect();
-    let saved: Vec<Option<String>> = ids.iter().map(|&id| m.funcs.get(id).name.clone()).collect();
-    for &id in &ids {
-        m.funcs.get_mut(id).name = Some(format!("\u{1}{}", id.index()));
+/// A custom section holding the emitted index of each of its functions, as
+/// little-endian `u32`s. The walrus API tells only custom sections which
+/// indices an emit has assigned.
+#[derive(Debug)]
+struct FunctionIndices(Vec<FunctionId>);
+
+impl FunctionIndices {
+    const NAME: &str = "wasm-minify.function-indices";
+}
+
+impl CustomSection for FunctionIndices {
+    fn name(&self) -> &str {
+        Self::NAME
     }
-    // The module must be parsed with the default config, which emits names.
+    fn data(&self, indices: &IdsToIndices) -> Cow<'_, [u8]> {
+        self.0
+            .iter()
+            .flat_map(|&id| indices.get_func_index(id).to_le_bytes())
+            .collect()
+    }
+}
+
+/// Emit the module once and read each function body back.
+pub fn encode_functions(m: &mut Module) -> Encoded {
+    let imported = m.imports.iter().filter_map(|i| match i.kind {
+        ImportKind::Function(id) => Some(id),
+        _ => None,
+    });
+    let mut ids: Vec<FunctionId> = imported.collect();
+    let imported = ids.len();
+    ids.extend(local_ids(m));
     // Emitting changes the module: it takes the custom sections, and adds an
     // element segment declaring the functions `ref.func` refers to, which
     // would keep them alive after their last reference is gone. Undo both.
     let customs = std::mem::take(&mut m.customs);
+    m.customs.add(FunctionIndices(ids.clone()));
     let elements: HashSet<_> = m.elements.iter().map(|e| e.id()).collect();
     let wasm = m.emit_wasm();
     m.customs = customs;
@@ -300,73 +283,39 @@ pub fn encode_functions(m: &mut Module) -> Encoded {
     for e in declared {
         m.elements.delete(e);
     }
-    for (&id, name) in ids.iter().zip(saved) {
-        m.funcs.get_mut(id).name = name;
-    }
-    let by_tag: HashMap<String, FunctionId> = ids
-        .iter()
-        .map(|id| (format!("\u{1}{}", id.index()), *id))
-        .collect();
 
     let mut types = Vec::new();
     let mut bodies = Vec::new();
-    let mut imported = 0u32;
-    let mut names: HashMap<u32, FunctionId> = HashMap::new();
+    let mut indices = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
         match payload.expect("walrus emitted an invalid module") {
-            wasmparser::Payload::ImportSection(s) => {
-                for imp in s.into_imports() {
-                    if matches!(
-                        imp.unwrap().ty,
-                        wasmparser::TypeRef::Func(_) | wasmparser::TypeRef::FuncExact(_)
-                    ) {
-                        imported += 1;
-                    }
-                }
-            }
             wasmparser::Payload::FunctionSection(s) => {
                 types.extend(s.into_iter().map(|t| t.unwrap()))
             }
             wasmparser::Payload::CodeSectionEntry(b) => bodies.push(wasm[b.range()].to_vec()),
-            wasmparser::Payload::CustomSection(c) => {
-                if let wasmparser::KnownCustom::Name(r) = c.as_known() {
-                    for sub in r {
-                        if let Ok(wasmparser::Name::Function(map)) = sub {
-                            for n in map {
-                                let n = n.unwrap();
-                                if let Some(&id) = by_tag.get(n.name) {
-                                    names.insert(n.index, id);
-                                }
-                            }
-                        }
-                    }
-                }
+            wasmparser::Payload::CustomSection(c) if c.name() == FunctionIndices::NAME => {
+                let (words, _) = c.data().as_chunks();
+                indices.extend(words.iter().map(|&w| u32::from_le_bytes(w)));
             }
             _ => {}
         }
     }
+    assert_eq!(indices.len(), ids.len(), "walrus emitted the indices once");
     let mut out = Encoded {
-        bodies: HashMap::new(),
-        index: HashMap::new(),
+        bodies: HashMap::default(),
+        index: HashMap::default(),
     };
-    for (&idx, &id) in &names {
-        out.index.insert(id, idx);
-        if idx >= imported {
-            let k = (idx - imported) as usize;
+    for (id, index) in ids.into_iter().zip(indices) {
+        out.index.insert(id, index);
+        // Imported functions come first in the index space.
+        if let Some(k) = (index as usize).checked_sub(imported) {
             out.bodies
                 .insert(id, (types[k], std::mem::take(&mut bodies[k])));
         }
     }
-    // Restore the module's own view of which functions are local.
-    debug_assert!(
-        out.bodies
-            .keys()
-            .all(|id| matches!(m.funcs.get(*id).kind, FunctionKind::Local(_)))
-    );
     out
 }
 
-/// Unsigned LEB128 length of `v`.
 /// The most locals, parameters included, that validators accept in one
 /// function. A pass that adds locals must stay within it.
 pub const MAX_LOCALS: usize = 50_000;
@@ -413,6 +362,42 @@ pub fn too_deep(f: &LocalFunction) -> bool {
     false
 }
 
+/// A stand-in for an instruction that is equal for equal instructions, which
+/// walrus's own type cannot be compared for. Not for instructions that hold
+/// others.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Key {
+    LocalGet(LocalId),
+    LocalSet(LocalId),
+    LocalTee(LocalId),
+    Call(FunctionId),
+    /// The type and the bits: floats that are equal may differ, and NaNs that
+    /// print alike may too.
+    Const(u8, u128),
+    /// The debug output, where ids are unique within the module.
+    Other(String),
+}
+
+impl Key {
+    pub fn of(i: &Instr) -> Key {
+        match i {
+            Instr::LocalGet(x) => Key::LocalGet(x.local),
+            Instr::LocalSet(x) => Key::LocalSet(x.local),
+            Instr::LocalTee(x) => Key::LocalTee(x.local),
+            Instr::Call(c) => Key::Call(c.func),
+            Instr::Const(c) => match c.value {
+                Value::I32(v) => Key::Const(0, v as u32 as u128),
+                Value::I64(v) => Key::Const(1, v as u64 as u128),
+                Value::F32(v) => Key::Const(2, v.to_bits() as u128),
+                Value::F64(v) => Key::Const(3, v.to_bits() as u128),
+                Value::V128(v) => Key::Const(4, v),
+            },
+            other => Key::Other(format!("{other:?}")),
+        }
+    }
+}
+
+/// Unsigned LEB128 length of `v`.
 pub fn leb_len(mut v: u64) -> usize {
     let mut n = 1;
     while v >= 0x80 {

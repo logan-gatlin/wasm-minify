@@ -21,8 +21,7 @@
 
 use crate::passes::branches::children;
 use crate::size::sleb_len;
-use crate::util::{MAX_LOCALS, locals_that_fit};
-use std::collections::HashMap;
+use crate::util::{HashMap, MAX_LOCALS, locals_that_fit};
 use walrus::ir::*;
 use walrus::{LocalFunction, LocalId, Module, ValType};
 
@@ -43,10 +42,10 @@ type Sum = (LocalId, i32, usize, Sites);
 fn plan(m: &Module, f: &LocalFunction) -> Vec<Sum> {
     let entry = f.entry_block();
     // Writes per local, and the entry-level index of a top-level write.
-    let mut writes: HashMap<LocalId, usize> = HashMap::new();
-    let mut top_def: HashMap<LocalId, usize> = HashMap::new();
+    let mut writes: HashMap<LocalId, usize> = HashMap::default();
+    let mut top_def: HashMap<LocalId, usize> = HashMap::default();
     // For every sequence, the entry-level index of the instruction holding it.
-    let mut top_of: HashMap<InstrSeqId, usize> = HashMap::new();
+    let mut top_of: HashMap<InstrSeqId, usize> = HashMap::default();
     for (k, (i, _)) in f.block(entry).instrs.iter().enumerate() {
         if let Instr::LocalSet(LocalSet { local }) | Instr::LocalTee(LocalTee { local }) = i {
             top_def.insert(*local, k);
@@ -78,7 +77,7 @@ fn plan(m: &Module, f: &LocalFunction) -> Vec<Sum> {
         }
     };
     // Occurrences of `local.get $b; i32.const C; i32.add`.
-    let mut occ: HashMap<(LocalId, i32), Sites> = HashMap::new();
+    let mut occ: HashMap<(LocalId, i32), Sites> = HashMap::default();
     for &s in &all {
         let instrs = &f.block(s).instrs;
         let mut k = 0;
@@ -131,7 +130,7 @@ fn plan(m: &Module, f: &LocalFunction) -> Vec<Sum> {
 
 fn apply(m: &mut Module, fid: walrus::FunctionId, sums: Vec<Sum>, stats: &mut Stats) {
     // New locals, then rewrite each sequence once, then insert the definitions.
-    let mut repl: HashMap<InstrSeqId, Vec<(usize, LocalId)>> = HashMap::new();
+    let mut repl: HashMap<InstrSeqId, Vec<(usize, LocalId)>> = HashMap::default();
     let mut defs: Vec<(usize, LocalId, LocalId, i32)> = Vec::new();
     for (base, c, at, v) in &sums {
         let t = m.locals.add(ValType::I32);

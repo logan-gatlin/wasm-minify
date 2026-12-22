@@ -35,7 +35,7 @@
 use crate::passes::branches::children;
 use crate::size::sleb_len;
 use crate::stack::effect;
-use std::collections::HashMap;
+use crate::util::HashMap;
 use std::fmt::Write;
 use walrus::ir::*;
 use walrus::{LocalFunction, Module, ValType};
@@ -46,7 +46,8 @@ pub struct Stats {
     pub sites: usize,
 }
 
-fn terminates(i: &Instr) -> bool {
+/// Whether control never goes on to the next instruction.
+pub(crate) fn terminates(i: &Instr) -> bool {
     matches!(
         i,
         Instr::Unreachable(_)
@@ -197,7 +198,7 @@ fn plan(m: &Module, f: &LocalFunction) -> Option<Fold> {
     // module-wide, so equal text means equal code).
     // Code inside a `try`/`try_table` body may have its throws caught there;
     // moving it out would change that, so those sequences are left alone.
-    let mut protected = std::collections::HashSet::new();
+    let mut protected = crate::util::HashSet::default();
     for s in seqs(f) {
         for (i, _) in &f.block(s).instrs {
             let body = match i {
@@ -216,8 +217,8 @@ fn plan(m: &Module, f: &LocalFunction) -> Option<Fold> {
             }
         }
     }
-    let mut groups: HashMap<String, Vec<(InstrSeqId, usize)>> = HashMap::new();
-    let mut bytes: HashMap<String, usize> = HashMap::new();
+    let mut groups: HashMap<String, Vec<(InstrSeqId, usize)>> = HashMap::default();
+    let mut bytes: HashMap<String, usize> = HashMap::default();
     for s in seqs(f) {
         if protected.contains(&s) {
             continue;

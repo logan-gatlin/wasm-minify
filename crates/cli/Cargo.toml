@@ -15,3 +15,4 @@ wasm-minify.workspace = true
 walrus.workspace = true
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
+mimalloc = "0.1.52"

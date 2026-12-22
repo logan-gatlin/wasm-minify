@@ -23,7 +23,7 @@
 //!   its zeros overwriting an earlier one;
 //! - no instruction refers to the segment (`memory.init` / `data.drop`).
 
-use std::collections::HashSet;
+use crate::util::HashSet;
 use walrus::ir::Value;
 use walrus::{ConstExpr, DataId, DataKind, MemoryId, Module};
 
@@ -83,7 +83,7 @@ pub fn run(m: &mut Module) -> Stats {
     let mut stats = Stats::default();
 
     // Segments referenced from code must keep their identity and contents.
-    let mut referenced: HashSet<DataId> = HashSet::new();
+    let mut referenced: HashSet<DataId> = HashSet::default();
     for (_, f) in m.funcs.iter_local() {
         referenced.extend(f.used_data_segments());
     }

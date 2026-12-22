@@ -30,12 +30,15 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   # Includes the seeded fuzz cases in crates/fuzz/tests. The exception-handling
-  # ones run under node and are skipped without it.
+  # ones run under node and are skipped without it. The real program in
+  # crates/program is compiled to wasm32-unknown-unknown.
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v7
         with:
           node-version: 24

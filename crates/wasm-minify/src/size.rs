@@ -12,8 +12,7 @@
 //! decisions: indices are assumed to take `call_leb` bytes for functions and one
 //! byte for locals and labels.
 
-use crate::util::leb_len;
-use std::collections::HashSet;
+use crate::util::{HashSet, leb_len};
 use walrus::ir::*;
 use walrus::{LocalFunction, Module, ValType};
 
@@ -85,7 +84,7 @@ pub fn instr(f: &LocalFunction, i: &Instr, call_leb: usize) -> usize {
 /// local declarations and the final `end`.
 pub fn function(m: &Module, f: &LocalFunction, call_leb: usize) -> (usize, usize) {
     let args: HashSet<_> = f.args.iter().copied().collect();
-    let mut types: HashSet<ValType> = HashSet::new();
+    let mut types: HashSet<ValType> = HashSet::default();
     let mut bytes = 0;
     let mut stack = vec![f.entry_block()];
     while let Some(s) = stack.pop() {

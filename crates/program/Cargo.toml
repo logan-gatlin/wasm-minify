@@ -1,0 +1,14 @@
+[package]
+name = "wasm-minify-program"
+description = "A real program for crates/fuzz/tests/program.rs to optimize and run"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-minify.workspace = true
+wat = "1"
+wasmprinter = "0.245"

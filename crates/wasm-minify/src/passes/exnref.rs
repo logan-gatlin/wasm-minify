@@ -47,7 +47,7 @@
 //! the same places.
 
 use crate::passes::branches::children;
-use std::collections::HashMap;
+use crate::util::HashMap;
 use walrus::ir::*;
 use walrus::{LocalFunction, LocalId, Module, ModuleLocals, ModuleTypes, RefType, TagId, ValType};
 
@@ -122,10 +122,10 @@ fn translate(
     // Resolve every depth first, while the nesting is still the original one.
     // `parent` maps each sequence to the one around it; depth 0 is the
     // sequence the instruction is in.
-    let mut parent: HashMap<InstrSeqId, InstrSeqId> = HashMap::new();
+    let mut parent: HashMap<InstrSeqId, InstrSeqId> = HashMap::default();
     let mut tries: Vec<(InstrSeqId, usize)> = Vec::new();
     let mut rethrows: Vec<(InstrSeqId, usize, InstrSeqId)> = Vec::new();
-    let mut delegate_to: HashMap<(InstrSeqId, usize), InstrSeqId> = HashMap::new();
+    let mut delegate_to: HashMap<(InstrSeqId, usize), InstrSeqId> = HashMap::default();
     let mut targets: Vec<InstrSeqId> = Vec::new();
     let up = |parent: &HashMap<InstrSeqId, InstrSeqId>, mut s: InstrSeqId, depth: u32| {
         for _ in 0..depth {
@@ -160,12 +160,12 @@ fn translate(
     }
 
     // One `exnref` local per handler that is rethrown from.
-    let mut exn: HashMap<InstrSeqId, LocalId> = HashMap::new();
+    let mut exn: HashMap<InstrSeqId, LocalId> = HashMap::default();
     for &(_, _, h) in &rethrows {
         exn.entry(h).or_insert_with(|| locals.add(EXNREF));
     }
     // `$done` and `$d` for each sequence a `delegate` targets.
-    let mut delegate_blocks: HashMap<InstrSeqId, (InstrSeqId, InstrSeqId)> = HashMap::new();
+    let mut delegate_blocks: HashMap<InstrSeqId, (InstrSeqId, InstrSeqId)> = HashMap::default();
     for &l in &targets {
         let (p, r) = signature(types, f.block(l).ty);
         let done = InstrSeqType::new(types, &p, &r);
@@ -201,7 +201,7 @@ fn translate(
     }
 
     // `rethrow` → `local.get $exn  throw_ref`.
-    let mut by_seq: HashMap<InstrSeqId, Vec<(usize, LocalId)>> = HashMap::new();
+    let mut by_seq: HashMap<InstrSeqId, Vec<(usize, LocalId)>> = HashMap::default();
     for &(s, k, h) in &rethrows {
         by_seq.entry(s).or_default().push((k, exn[&h]));
         stats.rethrows += 1;

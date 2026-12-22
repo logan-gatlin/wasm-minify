@@ -30,8 +30,8 @@
 //! - `local.tee $x; local.set $x` and `local.tee $x; drop` → `local.set $x`;
 //! - `local.get`/`const`/`ref.null`/`ref.func` followed by `drop` → nothing.
 
+use crate::util::{HashMap, HashSet};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
 use walrus::ir::*;
 use walrus::{LocalFunction, LocalId, Module, ValType};
 
@@ -324,8 +324,8 @@ fn build_cfg(f: &LocalFunction) -> Option<(Cfg, usize)> {
     }
     let mut cfg = Cfg {
         blocks: Vec::new(),
-        targets: HashMap::new(),
-        ids: HashMap::new(),
+        targets: HashMap::default(),
+        ids: HashMap::default(),
         locals: Vec::new(),
         uses: Vec::new(),
         has_eh: false,
@@ -521,8 +521,8 @@ pub fn coalesce(m: &mut Module) -> CoalesceStats {
     // Fresh locals, allocated in function order then most-used first, so
     // walrus (which orders locals by id within a type) gives the busiest low
     // indices.
-    let mut renames: HashMap<walrus::FunctionId, HashMap<LocalId, LocalId>> = HashMap::new();
-    let mut dead: HashMap<walrus::FunctionId, Vec<(InstrSeqId, usize)>> = HashMap::new();
+    let mut renames: HashMap<walrus::FunctionId, HashMap<LocalId, LocalId>> = HashMap::default();
+    let mut dead: HashMap<walrus::FunctionId, Vec<(InstrSeqId, usize)>> = HashMap::default();
     for (id, p) in plans {
         let mut a = match p {
             Plan::Nothing => continue,
@@ -615,7 +615,7 @@ fn redundant_sets(f: &LocalFunction) -> Vec<(InstrSeqId, usize)> {
     // Only facts that could make a write redundant are tracked: a constant
     // written to the local twice, or zero (a non-parameter local starts as
     // zero).
-    let mut seen: HashMap<(u32, u64), u32> = HashMap::new();
+    let mut seen: HashMap<(u32, u64), u32> = HashMap::default();
     for b in &cfg.blocks {
         for ev in &b.evs {
             if let Ev::Set(l, _, site) = *ev
@@ -789,7 +789,7 @@ fn all_seqs(f: &LocalFunction) -> Vec<InstrSeqId> {
 fn stackify_function(f: &mut LocalFunction, params: &[LocalId], stats: &mut StackifyStats) -> bool {
     let seqs = all_seqs(f);
     // (gets, sets+tees) per local.
-    let mut count: HashMap<LocalId, (u32, u32)> = HashMap::new();
+    let mut count: HashMap<LocalId, (u32, u32)> = HashMap::default();
     for &s in &seqs {
         for (i, _) in &f.block(s).instrs {
             match i {
@@ -892,7 +892,7 @@ fn stackify_function(f: &mut LocalFunction, params: &[LocalId], stats: &mut Stac
 /// would get the second.
 fn carry(m: &Module, f: &mut LocalFunction, stats: &mut StackifyStats) -> bool {
     let seqs = all_seqs(f);
-    let mut count: HashMap<LocalId, (u32, u32)> = HashMap::new();
+    let mut count: HashMap<LocalId, (u32, u32)> = HashMap::default();
     let loops = crate::stack::loops(f);
     for &s in &seqs {
         for (i, _) in &f.block(s).instrs {
@@ -907,9 +907,9 @@ fn carry(m: &Module, f: &mut LocalFunction, stats: &mut StackifyStats) -> bool {
     }
     // Locals written anywhere inside each sequence. `all_seqs` lists parents
     // before children, so the reverse order sees children first.
-    let mut writes: HashMap<InstrSeqId, HashSet<LocalId>> = HashMap::new();
+    let mut writes: HashMap<InstrSeqId, HashSet<LocalId>> = HashMap::default();
     for &s in seqs.iter().rev() {
-        let mut w = HashSet::new();
+        let mut w = HashSet::default();
         for (i, _) in &f.block(s).instrs {
             match i {
                 Instr::LocalSet(LocalSet { local }) | Instr::LocalTee(LocalTee { local })
