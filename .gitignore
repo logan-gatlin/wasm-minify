@@ -1,2 +1,5 @@
 /target
+__pycache__
 /corpus/results.json
+/corpus/build
+/corpus/tools

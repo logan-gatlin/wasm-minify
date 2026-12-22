@@ -5,16 +5,31 @@ A small, fast replacement for `wasm-opt`'s size optimizations, built on [walrus]
 ![Output size: wasm-minify vs wasm-opt](assets/size.svg)
 ![Run time: wasm-minify vs wasm-opt](assets/speed.svg)
 
-Over 47 Rust Worker projects, wasm-minify's output is smaller than wasm-opt's on all but one, and wasm-minify runs 5–7× faster:
+Over 46 Rust Worker projects, wasm-minify's output is smaller than wasm-opt's on all but three, and wasm-minify runs 6–10× faster:
 
 | profile | size: wasm-opt | size: wasm-minify | wasm-minify ≤ wasm-opt | time: wasm-opt | time: wasm-minify |
 |---|---|---|---|---|---|
-| small (opt-level `z`, vs `wasm-opt -Oz`) | −7.14% | **−8.69%** | 46/47 | 43 s | **8.3 s** (5.2× faster) |
-| fast (opt-level 3, vs `wasm-opt -O3`) | −8.51% | **−10.97%** | 47/47 | 90 s | **12 s** (7.5× faster) |
+| small (opt-level `z`, vs `wasm-opt -Oz`) | −9.01% | **−11.41%** | 43/46 | 57 s | **8.8 s** (6.5× faster) |
+| fast (opt-level 3, vs `wasm-opt -O3`) | −9.23% | **−12.87%** | 46/46 | 108 s | **10 s** (10.4× faster) |
 
-Sizes are the median change in module size against the unoptimized build, not counting the name section. The name section and debug info ship separately from the module, so no pass is tuned for them. Names are still kept and stay correct for the output, as `wasm-opt --debuginfo` keeps them, and the same code comes out whether or not the input has names. On the one project where wasm-opt wins (axum-adapter, small), its output is 4 bytes smaller. Times are for the whole corpus, one file at a time on 16 cores; per project, the median run takes 0.26× as long as wasm-opt's on small and 0.18× on fast. In workerd, the shrunk bundles return the same responses as the originals, and runtime and startup time are unchanged. Run `python3 -I scripts/measure.py` to reproduce the size numbers. It needs `wasm-tools` on PATH and the bundles listed in `corpus/manifest.json`.
+Sizes are the median change in module size against the unoptimized build, not counting the name section. The name section and debug info ship separately from the module, so no pass is tuned for them. Names are still kept and stay correct for the output, as `wasm-opt --debuginfo` keeps them, and the same code comes out whether or not the input has names. On the three projects where wasm-opt wins (argon2-sw, axum-adapter and qr-worker, all small), its output is 0.1–0.3% smaller. Times are for the whole corpus, one file at a time on a 16-core server, with wasm-opt 133; per project, the median run takes 0.18× as long as wasm-opt's on small and 0.14× on fast.
 
-Gzip is a different story. Without names, wasm-minify's output compresses 1.05% (small) and 0.86% (fast) worse than its input, at the median, and worse than wasm-opt's output on most projects. Function reordering, `const-hoist`, `memory-packing` and `inline` each make the module smaller raw but larger after gzip; see their sections.
+Gzip is a different story. Without names, wasm-minify's output compresses 1.56% (small) and 1.07% (fast) worse than its input, at the median, and worse than wasm-opt's output on most projects (32 of 46 on small, 40 on fast). Function reordering, `const-hoist`, `memory-packing`, `inline` and, slightly, `addr-cse` each make the module smaller raw but larger after gzip; see their sections.
+
+Version 0.1.4 was also run in workerd on an earlier corpus: the shrunk bundles returned the same responses as the originals, and runtime and startup time were unchanged. That has not been repeated for the passes added since (`dead-slots`, `fold-branches` and `block-results`).
+
+### Reproducing the numbers
+
+[`corpus/sources.json`](corpus/sources.json) lists the projects: public repositories, each pinned to a commit, with the toolchain that builds it. These commands fetch and build them, measure, and redraw the charts:
+
+```
+python3 -I scripts/corpus.py build    # needs x86-64 Linux, git, rustup, clang and protoc
+cargo build --release
+python3 -I scripts/measure.py         # or just one part: size, passes or time
+python3 -I scripts/charts.py
+```
+
+`corpus.py` runs the projects' build scripts, so use a machine where that is fine. It takes the same steps as `worker-build`, with pinned versions of every downloaded tool and the project's own lockfile (or one from `corpus/locks`), and compares the modules with the sizes and hashes in `corpus/modules.json`. 43 of the 46 projects come out byte-for-byte the same; argon2-sw, redirectionio and sqlsync differ in a few bytes from build to build, but not in size. clang is not pinned; the recorded modules used clang 18.
 
 ## Usage
 
@@ -41,46 +56,55 @@ for pass in [Pass::Dedupe, Pass::Inline, Pass::Stackify] {
 
 ## Passes
 
-Below are the passes in pipeline order. The number after each pass is how much larger the median module, without its name section, gets when that pass is left out of the pipeline (small / fast profile). Leaving out any one pass makes no project smaller, except `inline` (see below).
+Below are the passes in pipeline order. The number after each pass is how much larger the median module, without its name section, gets when that pass is left out of the pipeline, in percentage points of the unoptimized module (small / fast profile). Leaving out any one pass makes no project smaller, except `inline` (see below).
+
+### `dead-slots`
+A function in a table counts as used even if nothing calls it from there, and wasm-bindgen output has many of those. When a table is only ever read by `call_indirect`, a function in it can only be reached by a `call_indirect` of its own type. This pass empties the slots of functions that no reachable `call_indirect` could call, so those functions and everything only they use disappear. Tables that are exported, imported or read in any other way are left alone. (0 / 0 at the median: it changes 9 of the 46 projects, by up to 0.10 / 0.12)
 
 ### `memory-packing`
-Memory starts zeroed, so data segments don't need to store zero bytes. This pass trims them from the ends of each segment, and splits a segment wherever a run of zeros costs more than a new segment header. (1.55 / 1.06 percentage points; after gzip it costs 0.36 / 0.27, since runs of zeros compress to almost nothing)
+Memory starts zeroed, so data segments don't need to store zero bytes. This pass trims them from the ends of each segment, and splits a segment wherever a run of zeros costs more than a new segment header. (1.28 / 1.03; after gzip it costs 0.43 / 0.30, since runs of zeros compress to almost nothing)
 
 ### `thunks`
-Finds wrapper functions that only forward their arguments to another function (`local.get …; call $g`) and points their callers straight at `$g`, so the wrappers disappear. Unlike `inline`, it also redirects table slots and exports. (0.03 / 0.003)
+Finds wrapper functions that only forward their arguments to another function (`local.get …; call $g`) and points their callers straight at `$g`, so the wrappers disappear. Unlike `inline`, it also redirects table slots and exports. (0.02 / 0.004)
 
 ### `dedupe`
-Merges functions whose bodies are byte-for-byte identical, repeating until no more merge. (1.08 / 1.26)
+Merges functions whose bodies are byte-for-byte identical, or become so once the functions they call are merged. That includes copies of functions that call themselves or each other. (2.26 / 2.05)
 
 ### `merge-similar`
-Monomorphization leaves many copies of a function that differ only in their constants. This pass moves the shared body into one function that takes the constants as extra parameters, and each copy becomes a short call to it. (0.70 / 0.87)
+Monomorphization leaves many copies of a function that differ only in their constants. This pass moves the shared body into one function that takes the constants as extra parameters, and each copy becomes a short call to it. (0.90 / 0.87)
 
 ### `addr-cse`
-LLVM recomputes stack-frame addresses (`local.get $fp; i32.const 16; i32.add`) at every use. This pass computes each address once and keeps it in a local. It runs before `inline` and `fold-tails`, because it only sees a base defined at the top level of a function, and both of those passes nest code. (1.09 / 0.63)
+LLVM recomputes stack-frame addresses (`local.get $fp; i32.const 16; i32.add`) at every use. This pass computes each address once and keeps it in a local. It runs before `inline` and `fold-tails`, because it only sees a base defined at the top level of a function, and both of those passes nest code. (0.77 / 0.52; after gzip it costs 0.04 / 0.06)
 
 ### `inline`
-Inlines functions that have a single caller, and small functions wherever inlining makes the module smaller. Its estimate counts only bytes that ship, so a removed function's name is not counted as a saving. (0.27 / 0.14; leaving it out makes 1 small and 7 fast projects smaller, and after gzip it costs 0.21 / 0.53)
+Inlines functions that have a single caller, and small functions wherever inlining makes the module smaller. Its estimate counts only bytes that ship, so a removed function's name is not counted as a saving. (0.75 / 0.32; leaving it out makes 1 small and 5 fast projects smaller, and after gzip it costs 0.87 / 0.71)
 
 ### `fold-tails`
-Shares identical tails within a function, such as repeated panic or return sequences: one copy stays and the others branch to it. (0.17 / 1.56)
+Shares identical tails within a function, such as repeated panic or return sequences: one copy stays and the others branch to it. (0.16 / 0.41)
 
 ### `branches`
-Simplifies control flow. It turns `block … br_if … end` into `if`, and `if … br` into `if … else`. Branches that lead to another branch jump straight to its target. Unused blocks are removed, as is code that can never run. (1.27 / 2.71)
+Simplifies control flow. It turns `block … br_if … end` into `if`, `if br end` into `br_if`, and `if … br` into `if … else`. Branches that lead to another branch jump straight to its target. Unused blocks are removed, as is code that can never run. (0.68 / 0.86)
+
+### `fold-branches`
+Shares the code that several paths run just before they branch to the same place, such as the arms of a `match` that all store a result or call the same destructor. One copy stays, behind the block they leave. It takes turns with `branches`, because each makes work for the other. (0.42 / 0.55)
 
 ### `redundant-sets`
-Removes writes of a constant to a local that already holds that constant. (0.21 / 0.29)
+Removes writes of a constant to a local that already holds that constant. (0.20 / 0.24)
 
 ### `const-hoist`
-A multi-byte constant used many times in a function moves into a local, which is set once at the top of the function. Each use then becomes a two-byte `local.get`. (0.50 / 0.87; after gzip it costs 0.42 / 0.74)
+A multi-byte constant used many times in a function moves into a local, which is set once at the top of the function. Each use then becomes a two-byte `local.get`. (0.40 / 0.72; after gzip it costs 0.49 / 0.76)
+
+### `block-results`
+When every path to the end of a block or `if` writes the same local, the value stays on the stack as the block's result instead, and a single write behind the block replaces them all. `stackify` often removes that one too. (0.30 / 0.31)
 
 ### `stackify`
-Leaves a value on the stack instead of writing it to a local and reading it straight back (`local.set $x … local.get $x`). It runs before and after `coalesce-locals`. (0.08 / 0.08 for the first run, 0.02 / 0.01 for the second)
+Leaves a value on the stack instead of writing it to a local and reading it straight back (`local.set $x … local.get $x`). It runs before and after `coalesce-locals`. (0.12 / 0.10 for the first run, 0.03 / 0.01 for the second)
 
 ### `coalesce-locals`
-Lets locals whose live ranges don't overlap share one slot, and removes writes that are never read. (0.12 / 0.21)
+Lets locals whose live ranges don't overlap share one slot, and removes writes that are never read. (0.18 / 0.31)
 
 ### Function reordering
-Decides the order walrus emits functions in, through its `function_order` hook, so DWARF stays valid. A function index costs one byte below 128 and two from 128, so the most-referenced functions get the one-byte indices. Turn it off with `--no-reorder` to keep walrus's order (largest first). (0.26 / 0.37; after gzip it costs 0.93 / 0.99)
+Decides the order walrus emits functions in, through its `function_order` hook, so DWARF stays valid. A function index costs one byte below 128 and two from 128, so the most-referenced functions get the one-byte indices. Turn it off with `--no-reorder` to keep walrus's order (largest first). (0.23 / 0.36; after gzip it costs 1.40 / 0.88)
 
 ### `translate-to-exnref` (opt-in)
 Rewrites legacy exception handling (`try`, `catch`, `delegate`, `rethrow`) as `try_table` and `throw_ref`, the same job as binaryen's `--translate-to-exnref`. This is for runtimes such as workerd, which reject modules that mix the two encodings. It is not a size pass, and the output is slightly smaller than binaryen's translation. The CLI enables it with `--translate-to-exnref` and runs it before the other passes. It changes nothing in a module without legacy instructions.

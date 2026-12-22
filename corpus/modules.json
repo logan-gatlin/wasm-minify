@@ -1,0 +1,370 @@
+{
+ "fast/aoc": [
+  1788322,
+  "9009730df1411bde9c6ed6f8d621da34973ebd4c213b715a45344d522b6d2d93"
+ ],
+ "fast/argon2": [
+  506295,
+  "78237e75172c045699ca2b8401f28741a34fb85bf65bba3822f1f55de77b0a63"
+ ],
+ "fast/argon2-sw": [
+  543710,
+  "55ace6e6d73d0d8fc32948be29d747015fb070eb57ea0716af49d98b710afefc"
+ ],
+ "fast/argus": [
+  970519,
+  "7a369c7a3230f8c22fe64f2f596f9a3797576bf941bc6d43acb6e2f26c649a04"
+ ],
+ "fast/axum-adapter": [
+  791607,
+  "fa3050ac1395a9371f5fe3b341a9c179b88306ec67496d27403dc6d09b7dd15d"
+ ],
+ "fast/azul-ct": [
+  3384065,
+  "4cbaf733e8d4f811fb8823118abc8caec411bd0a9660052b351d0cd5aa3ca342"
+ ],
+ "fast/azul-mirror": [
+  2533641,
+  "b4a6e768439d0e016e4ac390afedf513fd5cf0b53e685037ff80c1606ffb0f54"
+ ],
+ "fast/contrib-stats": [
+  1109524,
+  "0e543b723c1bafd79a68aabb7a4e69b5e4832738f3914c677c8e81fa3190481a"
+ ],
+ "fast/coredump": [
+  1168890,
+  "db303607fb3e939e73f0429dd0380db4fda26dfba00eeb1a39a1a09afd09073e"
+ ],
+ "fast/dictdeck": [
+  7114773,
+  "f154dd63d6de772d148d416122832790f87d2b7f1272ebf7093f3bd7a25a431b"
+ ],
+ "fast/eddiner": [
+  1961775,
+  "c37186837d4362e5e34d3ab2fb8450f046ec045e424d5e1d77a4501a09ab1d09"
+ ],
+ "fast/erika": [
+  1356185,
+  "4778a72d57b61e7b6c2230955a60d83a56e717c07ec48a3befa3ec50cbc2c710"
+ ],
+ "fast/gwc-edge": [
+  1136680,
+  "65592a988bbef01a55f09f57ec0fe8c87b630b045be4d48eb1e9728b2d9c7ea0"
+ ],
+ "fast/htmx-app": [
+  925580,
+  "92382a6e783879285334e983ce3b1fa39d2085e619fbd703fba2e674ad6f8930"
+ ],
+ "fast/htmx-jobs": [
+  285412,
+  "67ed584c418afcb810c295924a1a0767a98091c1466998796c97b31e47e5e604"
+ ],
+ "fast/jsr": [
+  1270496,
+  "a3b5a531ef6c61ab3eb392b656afde505df8ae330ec267bbd39ec957e6ffac0b"
+ ],
+ "fast/kr-juso": [
+  1533277,
+  "46c7359a930a41f2c524fd0f038e8eac6a5b62e3a90648f35fd68d0de606e0b8"
+ ],
+ "fast/libsql": [
+  986529,
+  "a8c42270a072708f1c0e92ec5762115d7baae18656ace2ac222c2a616480140c"
+ ],
+ "fast/linkup": [
+  3069193,
+  "82c34d1173ade97fab56e5fa35c9b44ed2f0cd91958027486bc585b02ef9fe93"
+ ],
+ "fast/ohkami-dows": [
+  730296,
+  "d63ce7bde58817ff66eb10b86d3bd39dad20fefbdfa7ff1dff9387a62d9454d8"
+ ],
+ "fast/otlp": [
+  1316406,
+  "1f4ff02079db20c1d9a7b67d07780f824a4f39fe3af21432bce427c90680e264"
+ ],
+ "fast/parquet-llm": [
+  653535,
+  "871d2e8b0884f37b3be518ec4839d8212ee3c549d6e0a68c3d10285895e57e9c"
+ ],
+ "fast/poem": [
+  1684530,
+  "d9672191c9695ae495f7cff5299bc9a03c1215afc48314c57bff934b8fb75145"
+ ],
+ "fast/pvcli-ohttp": [
+  970734,
+  "58a1c8a92de0bfdc1565f8d56db503201653945916de9d1b5180ee85bc173701"
+ ],
+ "fast/qr-worker": [
+  386082,
+  "410c0146d72ddef2dab83bae3c7567b1e14a434b1d0821e28de6622f63bb420b"
+ ],
+ "fast/qrcode-show": [
+  4267953,
+  "0a1ac28e0545401acb70a06a3f1507f0d8c1196d972e8e0f079f01c86acefd62"
+ ],
+ "fast/redirectionio": [
+  5195519,
+  "816431c5fcf153175344da3c8b0f5c6b064905f09f030f16f293d87b7d994d05"
+ ],
+ "fast/registry-edge": [
+  454052,
+  "266d5f58fb08fc6bbf2042ddfbd0b774717a6787735d3e372086b5e7b06924c1"
+ ],
+ "fast/ripgit": [
+  2804517,
+  "95b761aba72a6207a8c8470e525bf953b4e0c2b1fc010be69ad35df84f503d71"
+ ],
+ "fast/rs-axum": [
+  428483,
+  "2cd54623539789060312bc27b49e72f4800627a9ab109cc9e470283562279946"
+ ],
+ "fast/rs-benchmark": [
+  513872,
+  "f012d46673f62a1a1092086a37d7f7881c1805cc27e7cc6a5dd16d3364773ae5"
+ ],
+ "fast/rs-digest": [
+  193584,
+  "02376ed122eb92dadb6eb7f8bedfb1f2d268a4571dc7a2f88763ea8a3f26ed1c"
+ ],
+ "fast/rs-hello": [
+  200266,
+  "1738ea033ffbbcfa23d1fa4cfc85a7e42d619c894175b287759faa53cbbb6e98"
+ ],
+ "fast/rs-leptos": [
+  3308445,
+  "6d109f2e9452a3727fc705c7021ebbd300dd1aa943cbed0797cfa8cc96ffc8c4"
+ ],
+ "fast/rs-router": [
+  230723,
+  "831f6fe1916f400f9e50e4f9f17396bb73aaba3becf4415c23304ae0970b9c96"
+ ],
+ "fast/rs-test": [
+  13699949,
+  "6bf88c410857ba7f4ee157455a6c01c3e8b35f23b9ef78a13bd517755eeac571"
+ ],
+ "fast/seaorm-d1": [
+  1710232,
+  "3cd739a903e04f47a8916313dfad5404a34916e4477347ef5dbc860e5e772ec0"
+ ],
+ "fast/spacebadgers": [
+  3207647,
+  "6a35076d83ba7d08c200fecaa691ebf20db86c9a56a1f463b8d505c609747052"
+ ],
+ "fast/sqlsync": [
+  3306521,
+  "6b53b504c2f54398f2303aa5d85d54ed5fe021b22187a033bda26ac9dedcb8d8"
+ ],
+ "fast/stationapi": [
+  7224371,
+  "b8350584d030b4bdc68b3a49d9ef58d0356593ed2abc2d0faa8f05b66f490f0c"
+ ],
+ "fast/stdrs": [
+  395205,
+  "cd8364ac3ecfe5505822b825b0a6c33c036bb731ba2161acea4198bb5783c656"
+ ],
+ "fast/url-shortener": [
+  521199,
+  "da8429d8949113e98c57bda8d93521da57dbebb06cebc949474e8c2014475723"
+ ],
+ "fast/valdr": [
+  2739087,
+  "d8821b200f84b08912e5d0b04dcd62c55cb03ed88bd2aba8b27f9cf41a6730ae"
+ ],
+ "fast/warden": [
+  1428899,
+  "ea92a92b7b855f82e37d8d181603e9d8d6534603f3c511d67f1a8a42ae6e611d"
+ ],
+ "fast/wonnx": [
+  3469369,
+  "bfbf14c053c12a9611d8b1c526d83c180588243998f5e01535bce4b81cfbd423"
+ ],
+ "fast/zhconv": [
+  2495442,
+  "b554a902260c5769b98e0a034847778e9f580b9f0ea60810456fc51e568b2278"
+ ],
+ "small/aoc": [
+  2302976,
+  "8e8727e16ed39019ee2c365f1b0d6a60cbd180259539b36b079246b542604481"
+ ],
+ "small/argon2": [
+  473073,
+  "931f0b7d3a9e9986b6a5c9dbd043a28ef69d3718e0f3bb68876acb8324f64fb7"
+ ],
+ "small/argon2-sw": [
+  623940,
+  "ed5c31b69a2a437aed1f43a475b442550d8723f8b8a01d21dec335a7489ad1c5"
+ ],
+ "small/argus": [
+  1153603,
+  "229ef9df4048711f7446c284549e9f0cefc944385fc4526141fe9fced702deda"
+ ],
+ "small/axum-adapter": [
+  894471,
+  "7131b45c4d9995226116ffee9bc7955084310ad14bb99d0821a62dcbdbb2b68f"
+ ],
+ "small/azul-ct": [
+  2645719,
+  "4b8459670c1193da90472092c93ec9b997ee18f071e8cce17d67d18abbcf65d9"
+ ],
+ "small/azul-mirror": [
+  2119575,
+  "738656bf35adf8e0541686bbb68cb9b1d1682df86840a82300e597ae31329cd3"
+ ],
+ "small/contrib-stats": [
+  1332179,
+  "d4cb7d57dc753af3291ad93ab7c4df4a790c90eff4cfbf4f2e3ace15bd185890"
+ ],
+ "small/coredump": [
+  986077,
+  "79ba3c79b19745ccfb9b749270881aa2687727a869cce96fa978df9bb8c66669"
+ ],
+ "small/dictdeck": [
+  5066515,
+  "f3889ced59ae07515e53f266a3019dd6ced9c898a59280df7b9b27b0aa5f1245"
+ ],
+ "small/eddiner": [
+  2045032,
+  "126733185a51cd72d59f1b5cc3966535f3af0cf2576892333c5f475a133cf7a2"
+ ],
+ "small/erika": [
+  1465863,
+  "4c48d7870a9d108b2f3011b4fb86342afaeb2b02e83028ef4543cec80a77797e"
+ ],
+ "small/gwc-edge": [
+  958505,
+  "f5fd2affd49adca8b2f1d22d6d7da74e03eaa27f2296a6f23ad189fb0092f365"
+ ],
+ "small/htmx-app": [
+  754139,
+  "926166743482bfa2cd081add5589c82f1f66aff22cb5fcec9e02dff288dd3bf4"
+ ],
+ "small/htmx-jobs": [
+  256130,
+  "f307788bc4f73ba16ed587ff72d1f464b85d275345319205d63e0fc2ed32ba46"
+ ],
+ "small/jsr": [
+  1104722,
+  "a475ba6e7b34a61b3c66dc510f12fa04d0342a8c50481b625d83f9ac119c4c6d"
+ ],
+ "small/kr-juso": [
+  1623459,
+  "7fd1afc1bdfd4bff6d3f2beaad1b6ef96648b45707c0e4588a77fe1a54922350"
+ ],
+ "small/libsql": [
+  1077096,
+  "e3c1f766ac1ef6413be2c5d5f4d0b544f447afdfb64923c50d92b3bbfd135c9b"
+ ],
+ "small/linkup": [
+  3390226,
+  "fa06b97fc0379d23cd81bd2c1b32a37019d36a4f52f0684608d6ae4c80815fed"
+ ],
+ "small/ohkami-dows": [
+  868998,
+  "1005855dadd6e46d4b5b38b79b8651b617ecb49320bc76d1e7eb01c1a9210bd0"
+ ],
+ "small/otlp": [
+  1079921,
+  "1271fdf3004596646d99bbbb87d6b932b7c5c1d0afc837dfe1f5ad2218e92269"
+ ],
+ "small/parquet-llm": [
+  753335,
+  "5ee1d95b8f7edc0fdb9a4d69b63866429e8836d7259a48e9091888c037a8844a"
+ ],
+ "small/poem": [
+  1839759,
+  "3ae2850bff0f846a24de232de92774791a4be99740b47a59aae3ac84df729dc8"
+ ],
+ "small/pvcli-ohttp": [
+  1049626,
+  "eb0c5f13c1ecf3fc3cc271029f7357d65b4a8fdf5a9489e3d2da5b767e978b26"
+ ],
+ "small/qr-worker": [
+  443774,
+  "0cbec24e4966b72dc0900fdc22902cb3e403bc792ad956dab6bccd7c583896d1"
+ ],
+ "small/qrcode-show": [
+  4110401,
+  "d92ebfcdb2bfdf754c1889451a9994098425a7b86fbeb7f20c3a7beabaf48d2e"
+ ],
+ "small/redirectionio": [
+  5509988,
+  "3bff4176bbc508b2290558c5fb4c2263d5a24023ea14e8ec54626d187b0df0e2"
+ ],
+ "small/registry-edge": [
+  466500,
+  "e30c0b0adf9a87aa717176545a33c13c8fb1f9fa4c41dd69501cff514fc5140c"
+ ],
+ "small/ripgit": [
+  2667008,
+  "1f05632e939277adc04b9c5b4576ea64ded40c0ef30937d23b3e63558ddd701a"
+ ],
+ "small/rs-axum": [
+  561149,
+  "2f7b0117ae398e2c28bea9c70d47e3e196c6e72207b62be612e3a02ee9de50a9"
+ ],
+ "small/rs-benchmark": [
+  634477,
+  "2e79263659d9cad4553f0017f6fdfd294e44e6b36c921a4c2858a05014ddc466"
+ ],
+ "small/rs-digest": [
+  194005,
+  "7a0f0bc97be7b766a82fb7f3096e956343dafd494f8b4c9786f01a9b5d40b495"
+ ],
+ "small/rs-hello": [
+  278847,
+  "261b2c85c9c5fff77a3bc47fc4fdf43c522cd19404a5a675e36df35c9083faaf"
+ ],
+ "small/rs-leptos": [
+  3353050,
+  "1c28bf66d095be15e78d686486bc0b89a31e5f6533b535f8bd28f680c4581335"
+ ],
+ "small/rs-router": [
+  227276,
+  "2c827102dac16f0668418eb562b9bea8c64b8470237a63fdeb34766c1ae581d0"
+ ],
+ "small/rs-test": [
+  14202459,
+  "fd01c8130f20e2abc9f6f95814a132d248b65a6d15333ee6c11f8748f2e60d69"
+ ],
+ "small/seaorm-d1": [
+  1594539,
+  "8a4c83ab3dacd1c9c36ad473208ae2571f7c63a0ba5ca3ad4ff8fe57102ea8e3"
+ ],
+ "small/spacebadgers": [
+  3354733,
+  "21dce3282b6f720711df9cb503b34b6740cc2888a89f07bab41969048e1ecf00"
+ ],
+ "small/sqlsync": [
+  2268387,
+  "5cbccc4e20f42ef5769f0a78051a17f413f2fe7dbf05f31da32e3e588c4c87c4"
+ ],
+ "small/stationapi": [
+  6082438,
+  "7bc191044e30de4eba0f1bf97163088d7204db090de8acb4d3d587940c9c69e5"
+ ],
+ "small/stdrs": [
+  404131,
+  "9bd0f958d2dc8590e6fdde909f28bb9ccf56e022cbba298ba6df4c196b2f0f2a"
+ ],
+ "small/url-shortener": [
+  484136,
+  "f8f28d41de1aac354049e7e7fddead1b6a0576e4558fd7fbf827c24fc9a1b558"
+ ],
+ "small/valdr": [
+  2792896,
+  "a8197f2362a79a12d410f92e778e0a38e15555309ea873bd2aee33f9f1cd0d45"
+ ],
+ "small/warden": [
+  1133101,
+  "1ac3fdef2536ddb1855293d239cce9cfad67c06b5ad68e689207f5343e8f1188"
+ ],
+ "small/wonnx": [
+  2534438,
+  "812f6aaa41209e2e9094614196103d7e598c5fb5fb23e8a786e4b27c49246bbc"
+ ],
+ "small/zhconv": [
+  2161138,
+  "6b2847fb7245af37ba72d88309424cec003187b8c67a13599d2c52164e622404"
+ ]
+}
