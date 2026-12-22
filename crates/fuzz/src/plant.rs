@@ -551,15 +551,85 @@ fn arms(m: &mut Module, f: FunctionId, g: GlobalId, u: &mut Unstructured) -> Res
     Ok(())
 }
 
+/// Arguments for the function that [`helper`] makes. `inner` becomes part of one
+/// that varies, or of the first.
+fn arguments(
+    g: GlobalId,
+    extra: &[(LocalId, Option<i32>)],
+    mut inner: Option<Vec<Instr>>,
+    u: &mut Unstructured,
+) -> Result<Vec<Instr>> {
+    use walrus::ir::BinaryOp::*;
+    let int = |v| {
+        Instr::from(Const {
+            value: Value::I32(v),
+        })
+    };
+    let op = |op| Instr::from(Binop { op });
+    let varying = extra.iter().any(|x| x.1.is_none());
+    let mut code = vec![int(u.int_in_range(-8..=48)?)];
+    if let Some(i) = inner.take_if(|_| !varying) {
+        // In the range that the function expects.
+        code.extend(i);
+        code.extend([int(7), op(I32And), op(I32Add)]);
+    }
+    for &(_, constant) in extra {
+        match constant {
+            Some(v) => code.push(int(v)),
+            None if inner.is_some() => code.extend(inner.take().unwrap()),
+            None if u.arbitrary()? => code.push(int(u.int_in_range(-9..=9)?)),
+            None => code.extend([
+                GlobalGet { global: g }.into(),
+                int(u.int_in_range(1..=9)?),
+                op(*u.choose(&[I32Add, I32DivU, I32Shl])?),
+            ]),
+        }
+    }
+    Ok(code)
+}
+
+/// A function with a few callers, some of whose parameters are unused or always
+/// the same constant, and whose result may be unused.
 fn helper(m: &mut Module, callers: &[FunctionId], g: GlobalId, u: &mut Unstructured) -> Result<()> {
     use walrus::ir::BinaryOp::*;
     let p = m.locals.add(ValType::I32);
     let acc = m.locals.add(ValType::I32);
     let c = m.locals.add(ValType::I32);
-    let mut b = FunctionBuilder::new(&mut m.types, &[ValType::I32], &[ValType::I32]);
+    // The other parameters, each with the constant it gets at every call.
+    let mut extra: Vec<(LocalId, Option<i32>)> = Vec::new();
+    for _ in 0..u.int_in_range(0..=3)? {
+        let constant = if u.ratio(2, 3)? {
+            Some(u.int_in_range(-9..=99_999)?)
+        } else {
+            None
+        };
+        extra.push((m.locals.add(ValType::I32), constant));
+    }
+    let dropped = u.ratio(1, 3)?;
+    let params = vec![ValType::I32; 1 + extra.len()];
+    let mut b = FunctionBuilder::new(&mut m.types, &params, &[ValType::I32]);
     let mut body = b.func_body();
-    for _ in 0..u.int_in_range(1..=4)? {
-        match u.int_in_range(0..=2)? {
+    for _ in 0..u.int_in_range(1..=5)? {
+        match u.int_in_range(0..=5)? {
+            3 => {
+                body.global_get(g)
+                    .local_get(acc)
+                    .binop(I32Xor)
+                    .i32_const(0x9e37_79b9u32 as i32)
+                    .binop(I32Mul)
+                    .global_set(g);
+            }
+            4 if !extra.is_empty() => {
+                let x = u.choose(&extra)?.0;
+                body.local_get(acc)
+                    .local_get(x)
+                    .binop(I32Add)
+                    .local_set(acc);
+            }
+            5 if !extra.is_empty() => {
+                let x = u.choose(&extra)?.0;
+                body.local_get(x).local_get(p).binop(I32Add).local_set(x);
+            }
             0 => {
                 let x = if u.arbitrary()? { acc } else { c };
                 body.local_get(x).local_get(p).binop(I32Add).local_set(x);
@@ -594,25 +664,68 @@ fn helper(m: &mut Module, callers: &[FunctionId], g: GlobalId, u: &mut Unstructu
         1 => body.local_get(c),
         _ => body.local_get(acc).local_get(c).binop(I32Xor),
     };
-    let h = b.finish(vec![p], &mut m.funcs);
-    for _ in 0..u.int_in_range(1..=2)? {
+    let args = [p].into_iter().chain(extra.iter().map(|x| x.0)).collect();
+    let h = b.finish(args, &mut m.funcs);
+    if u.ratio(1, 3)? {
+        // Call itself with a larger `p`, which nothing writes, until it is 3.
+        let lf = m.funcs.get_mut(h).kind.unwrap_local_mut();
+        let ty = InstrSeqType::Simple(None);
+        let again = lf.builder_mut().dangling_instr_seq(ty).id();
+        let not = lf.builder_mut().dangling_instr_seq(ty).id();
+        let int = |v| {
+            Instr::from(Const {
+                value: Value::I32(v),
+            })
+        };
+        let get = |local| Instr::from(LocalGet { local });
+        let mut code = vec![get(p), int(5), Binop { op: I32Add }.into()];
+        for &(x, _) in &extra {
+            code.push(if u.ratio(3, 4)? { get(x) } else { int(1) });
+        }
+        code.push(Call { func: h }.into());
+        code.push(if dropped {
+            Drop {}.into()
+        } else {
+            LocalSet { local: acc }.into()
+        });
+        insert(lf, again, 0, code);
+        let entry = lf.entry_block();
+        let test = [
+            get(p),
+            int(3),
+            Binop { op: I32LtS }.into(),
+            IfElse {
+                consequent: again,
+                alternative: not,
+            }
+            .into(),
+        ];
+        insert(lf, entry, 0, test);
+    }
+    for _ in 0..u.int_in_range(1..=4)? {
         let f = *u.choose(callers)?;
         let FunctionKind::Local(lf) = &mut m.funcs.get_mut(f).kind else {
             continue;
         };
         let all = seqs(lf);
         let (s, at) = position(lf, &all, u)?;
-        let arg = u.int_in_range(-8..=48)?;
-        let code = observe(
-            g,
-            vec![
-                Const {
-                    value: Value::I32(arg),
-                }
-                .into(),
-                Call { func: h }.into(),
-            ],
-        );
+        // Calls can be arguments of each other.
+        let mut inner: Option<Vec<Instr>> = None;
+        for _ in 0..u.int_in_range(0..=2)? {
+            if dropped {
+                break;
+            }
+            let nested = arguments(g, &extra, inner.take(), u)?;
+            inner = Some([nested, vec![Call { func: h }.into()]].concat());
+        }
+        let mut call = arguments(g, &extra, inner, u)?;
+        call.push(Call { func: h }.into());
+        let code = if dropped {
+            call.push(Drop {}.into());
+            call
+        } else {
+            observe(g, call)
+        };
         if u.arbitrary()? {
             let n = u.int_in_range(2..=4)?;
             let k = m.locals.add(ValType::I32);

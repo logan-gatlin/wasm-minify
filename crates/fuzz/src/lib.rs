@@ -335,17 +335,20 @@ fn index_bytes(wasm: &[u8]) -> u64 {
     n
 }
 
-/// The size of `wasm` without its custom sections.
 /// Whether the passes promise an output no larger than their input. Every
 /// pass is there to make the module smaller, with two exceptions:
 /// `translate-to-exnref` changes the encoding, not the size, and `inline`
-/// counts on a later `branches` to remove the `br`s that it makes of a
-/// callee's `return`s.
+/// counts on later passes to clean up. `branches` removes the `br`s that it
+/// makes of a callee's `return`s, and `coalesce-locals` and `stackify` the
+/// locals it passes arguments in.
 fn never_grows(passes: &[Pass]) -> bool {
     let last = |pass| passes.iter().rposition(|&p| p == pass);
-    !passes.contains(&Pass::TranslateToExnref) && last(Pass::Inline) <= last(Pass::Branches)
+    let inline = last(Pass::Inline);
+    let cleanup = [Pass::Branches, Pass::CoalesceLocals, Pass::Stackify];
+    !passes.contains(&Pass::TranslateToExnref) && cleanup.iter().all(|&p| inline <= last(p))
 }
 
+/// The size of `wasm` without its custom sections.
 fn shipped_bytes(wasm: &[u8]) -> usize {
     wasmparser::Parser::new(0)
         .parse_all(wasm)

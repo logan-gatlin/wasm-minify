@@ -13,6 +13,7 @@ pub mod addr_cse;
 pub mod block_results;
 pub mod branches;
 pub mod const_hoist;
+pub mod dead_args;
 pub mod dead_slots;
 pub mod dedupe;
 pub mod exnref;

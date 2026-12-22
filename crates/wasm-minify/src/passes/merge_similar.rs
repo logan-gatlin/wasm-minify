@@ -121,6 +121,11 @@ fn in_order<'a>(snap: &'a mut Snapshot, seq: InstrSeqId, f: &mut dyn FnMut(&mut 
 /// The most parameters that validators accept in one function.
 const MAX_PARAMS: usize = 1000;
 
+/// The most constants to turn into parameters. The size estimate below already
+/// turns down what does not pay. This only bounds how many locals the shared
+/// function gets, as one with more than 128 needs two bytes for some indices.
+const MAX_DIFFERENCES: usize = 255;
+
 /// Members of one (type index, shape) group: (function, constants, body length).
 type Group = Vec<(FunctionId, Vec<K>, usize)>;
 
@@ -153,7 +158,7 @@ pub fn run(m: &mut Module) -> Stats {
         let differs: Vec<usize> = (0..nk)
             .filter(|&i| members.iter().any(|(_, ks, _)| ks[i] != members[0].1[i]))
             .collect();
-        if differs.is_empty() || differs.len() > 32 {
+        if differs.is_empty() || differs.len() > MAX_DIFFERENCES {
             continue;
         }
         let f = m.funcs.get(rep).kind.unwrap_local();
@@ -266,4 +271,38 @@ pub fn run(m: &mut Module) -> Stats {
         stats.params_added += differs.len();
     }
     stats
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_util::run;
+
+    /// Two copies of a long function that differ in `n` constants.
+    fn differing_in(n: usize) -> String {
+        let copy = |base: usize| -> String {
+            (0..n)
+                .map(|i| format!("(call $g (i32.const {}))", base + i))
+                .chain((0..2 * n).map(|_| "(call $g (i32.const 1234567))".to_string()))
+                .collect()
+        };
+        let wat = format!(
+            r#"(module
+              (import "e" "g" (func $g (param i32)))
+              (func $f (export "f") {})
+              (func $h (export "h") {}))"#,
+            copy(1000),
+            copy(2000)
+        );
+        run(&wat, |m| {
+            super::run(m);
+        })
+    }
+
+    #[test]
+    fn many_constants() {
+        for (n, merged) in [(40, true), (200, true), (300, false)] {
+            let calls = differing_in(n).matches("call").count();
+            assert_eq!(calls == 1, merged, "{n} constants, {calls} calls");
+        }
+    }
 }

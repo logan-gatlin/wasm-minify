@@ -7,11 +7,15 @@
 
 //! Size-driven inlining.
 //!
-//! A function is inlined into all of its call sites, and then deleted, when that
-//! makes the module smaller by the byte estimate below. That covers:
-//! - functions with one call site (the common case), which cost a function
-//!   entry, a code-section header and a local declaration to keep apart;
-//! - tiny functions whose body is about the size of the `call` to them.
+//! A function is inlined into all of its call sites, and then deleted:
+//! - if it has one call site (the common case), whatever the byte estimate below
+//!   says. The estimate is of the code as it is copied, and for these it is
+//!   mostly too low: the passes after this one share locals, forward arguments
+//!   and fold what the callee does with them. The exception is a caller that
+//!   would end up with more locals than have a one-byte index, where each
+//!   further one makes many instructions longer; then the estimate decides;
+//! - otherwise when the estimate says that the module gets smaller, as it does
+//!   for tiny functions whose body is about the size of the `call` to them.
 //!
 //! This is the size part of binaryen's `inlining-optimizing` at -Os/-Oz, without
 //! the re-optimization binaryen runs on the result.
@@ -46,6 +50,9 @@ pub struct Stats {
     pub inlined_sites: usize,
     pub rounds: usize,
 }
+
+/// Local indices below this are one byte long.
+const SHORT_LOCALS: usize = 128;
 
 /// An owned copy of a callee body.
 pub(crate) struct Snapshot {
@@ -643,7 +650,8 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
                     f.args.len() - forwarded(instrs, k, &f.args, None)
                 })
                 .sum();
-            (gain(m, arg_sets, 0, None, sites.len(), size, call_leb, loops)? > 0).then_some(())
+            let most = gain(m, arg_sets, 0, None, sites.len(), size, call_leb, loops)?;
+            (sites.len() == 1 || most > 0).then_some(())
         })
         .into_iter()
         .filter_map(|(g, ok)| ok.map(|_| g))
@@ -731,7 +739,11 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
                     call_leb,
                     loops,
                 );
+                let always = sites.len() == 1
+                    && (added.iter())
+                        .all(|(c, (_, count))| caller_locals[c].1 + count <= SHORT_LOCALS);
                 match pays {
+                    Some(_) if always => {}
                     Some(x) if fits && x > 0 => {}
                     Some(x) if fits && !second && x + 2 * new_groups as i64 > 0 => {
                         waiting.push(g);
@@ -767,4 +779,35 @@ pub fn run(m: &mut Module, max_rounds: usize) -> Stats {
         changed = Some(touched);
     }
     stats
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_util::run;
+
+    /// `$f` calls `$h`, its only caller, with `args` arguments that need a
+    /// local each, and the byte estimate says that this does not pay.
+    fn one_caller(args: usize) -> String {
+        let n = |s: &str| s.repeat(args);
+        let wat = format!(
+            r#"(module
+              (import "e" "g" (func $g (param i32)))
+              (func $h (param {}) {})
+              (func $f (export "f") (param i32) {} call $h))"#,
+            n("i32 "),
+            (0..args)
+                .map(|i| format!("(call $g (local.get {i}))"))
+                .collect::<String>(),
+            n("(i32.add (local.get 0) (i32.const 1)) "),
+        );
+        run(&wat, |m| {
+            super::run(m, 10);
+        })
+    }
+
+    #[test]
+    fn one_caller_is_inlined_while_local_indices_are_short() {
+        assert!(!one_caller(100).contains("call $h"));
+        assert!(one_caller(140).contains("call $h"));
+    }
 }

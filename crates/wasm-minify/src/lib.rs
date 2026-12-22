@@ -66,6 +66,8 @@ pub enum Pass {
     Dedupe,
     /// Merge functions that differ only in constants ([`merge_similar`]).
     MergeSimilar,
+    /// Remove parameters and results that carry nothing ([`dead_args`]).
+    DeadArgs,
     /// Inline functions where that makes the module smaller ([`inline`]).
     Inline,
     /// Simplify branches, remove the ones that go where control already
@@ -104,6 +106,7 @@ impl Pass {
         Pass::Thunks,
         Pass::Dedupe,
         Pass::MergeSimilar,
+        Pass::DeadArgs,
         Pass::Inline,
         Pass::Branches,
         Pass::AddrCse,
@@ -126,11 +129,18 @@ impl Pass {
         Pass::Thunks,
         Pass::Dedupe,
         Pass::MergeSimilar,
+        // After merge-similar, which passes on parameters that need not be
+        // there. Running it before instead lost 0.02% of the module, and after
+        // inline 0.03%; running it in both places gained nothing.
+        Pass::DeadArgs,
         // Before inline and fold-tails: addr-cse only sees a frame pointer
         // defined at the top level of a function, and both nest code. Running
         // it after inline instead lost about 0.1% of the module.
         Pass::AddrCse,
         Pass::Inline,
+        // Again: functions that call different copies of one function are only
+        // similar once those are inlined.
+        Pass::MergeSimilar,
         Pass::FoldTails,
         // After fold-tails: a folded tail leaves `block … end  br $tail`
         // behind, which branches threads. Running branches before addr-cse as
@@ -163,6 +173,7 @@ impl Pass {
             Pass::Thunks => "thunks",
             Pass::Dedupe => "dedupe",
             Pass::MergeSimilar => "merge-similar",
+            Pass::DeadArgs => "dead-args",
             Pass::Inline => "inline",
             Pass::Branches => "branches",
             Pass::AddrCse => "addr-cse",
@@ -188,6 +199,7 @@ impl Pass {
             Pass::Thunks => Stats::Thunks(thunks::run(m)),
             Pass::Dedupe => Stats::Dedupe(dedupe::run(m)),
             Pass::MergeSimilar => Stats::MergeSimilar(merge_similar::run(m)),
+            Pass::DeadArgs => Stats::DeadArgs(dead_args::run(m)),
             Pass::Inline => Stats::Inline(inline::run(m, 50)),
             Pass::Branches => Stats::Branches(branches::run(m)),
             Pass::AddrCse => Stats::AddrCse(addr_cse::run(m)),
@@ -246,6 +258,7 @@ pub enum Stats {
     Thunks(thunks::Stats),
     Dedupe(dedupe::Stats),
     MergeSimilar(merge_similar::Stats),
+    DeadArgs(dead_args::Stats),
     Inline(inline::Stats),
     Branches(branches::Stats),
     AddrCse(addr_cse::Stats),
@@ -267,6 +280,7 @@ impl fmt::Display for Stats {
             Stats::Thunks(s) => write!(f, "{s:?}"),
             Stats::Dedupe(s) => write!(f, "{s:?}"),
             Stats::MergeSimilar(s) => write!(f, "{s:?}"),
+            Stats::DeadArgs(s) => write!(f, "{s:?}"),
             Stats::Inline(s) => write!(f, "{s:?}"),
             Stats::FoldTails(s) => write!(f, "{s:?}"),
             Stats::FoldBranches(s) => write!(f, "{s:?}"),
