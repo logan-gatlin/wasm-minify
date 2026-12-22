@@ -51,7 +51,7 @@ def main():
     sizes, times = [], []
     for profile, label in labels.items():
         rows = results["size"][profile].values()
-        saved = [-st.median((r[c][0] / r["none"][0] - 1) * 100 for r in rows) for c in ("opt", "all")]
+        saved = [-st.median((r[c] / r["none"] - 1) * 100 for r in rows) for c in ("opt", "all")]
         sizes.append((label, *saved, lambda v: f"{v:.2f}%"))
         rows = results["time"][profile].values()
         took = [sum(r[c] for r in rows) for c in ("opt", "all")]

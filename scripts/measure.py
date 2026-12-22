@@ -11,13 +11,13 @@ part prints a table and stores its numbers in corpus/results.json, which
 scripts/charts.py draws the README's charts from:
 
     size     size without the name section, which ships separately, against the
-             unoptimized module and wasm-opt's; also after gzip
+             unoptimized module and wasm-opt's
     passes   how much larger modules get when one pass is left out
     time     run time of both tools, one file at a time (median of 3 runs)
 
 With no part named, all three run. Every output is validated with wasm-tools.
 """
-import argparse, gzip, json, os, statistics as st, subprocess, sys, tempfile, time
+import argparse, json, os, statistics as st, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,18 +26,17 @@ from corpus import BUILD, CORPUS, HERE, PROFILES, WASM_OPT, WASM_OPT_FLAGS, WASM
 BIN = f"{HERE}/target/release/wasm-minify"
 RESULTS = f"{CORPUS}/results.json"
 # Pass::DEFAULT, in order.
-PIPELINE = ["dead-slots", "memory-packing", "thunks", "dedupe", "merge-similar", "addr-cse", "inline", "fold-tails",
-            "branches", "fold-branches", "redundant-sets", "const-hoist", "block-results", "stackify",
+PIPELINE = ["dead-slots", "memory-packing", "thunks", "dedupe", "merge-similar", "dead-args", "addr-cse", "inline",
+            "merge-similar", "fold-tails", "branches", "fold-branches", "redundant-sets", "const-hoist", "block-results", "stackify",
             "coalesce-locals", "stackify"]
 RUNS = 3
 
 
 def shipped(path):
-    """[size, gzipped size] of the module without its name section."""
+    """The size of the module without its name section."""
     with tempfile.NamedTemporaryFile(suffix=".wasm") as t:
         subprocess.run([WASM_TOOLS_BIN, "strip", "-d", "^name$", path, "-o", t.name], check=True)
-        data = open(t.name, "rb").read()
-    return [len(data), len(gzip.compress(data, 9, mtime=0))]
+        return os.path.getsize(t.name)
 
 
 def minify(src, args):
@@ -83,17 +82,16 @@ def size(modules):
     res = measure(modules, {"none": None, "opt": None, "all": []})
     for profile, rows in res.items():
         rows = list(rows.values())
-        wins = sum(r["all"][0] <= r["opt"][0] for r in rows)
+        wins = sum(r["all"] <= r["opt"] for r in rows)
         print(f"\n== {profile}: size, {len(rows)} projects; median change against the unoptimized module")
         for label, c in (("wasm-opt", "opt"), ("wasm-minify", "all")):
-            raw, gz = (st.median(pct(r["none"][i], r[c][i]) for r in rows) for i in (0, 1))
-            total = pct(sum(r["none"][0] for r in rows), sum(r[c][0] for r in rows))
-            print(f"{label:12s} {raw:7.2f}%   all modules together {total:7.2f}%   gzipped {gz:+6.2f}%")
-        print(f"wasm-minify's output is no larger on {wins}/{len(rows)}, "
-              f"after gzip on {sum(r['all'][1] <= r['opt'][1] for r in rows)}/{len(rows)}")
+            median = st.median(pct(r["none"], r[c]) for r in rows)
+            total = pct(sum(r["none"] for r in rows), sum(r[c] for r in rows))
+            print(f"{label:12s} {median:7.2f}%   all modules together {total:7.2f}%")
+        print(f"wasm-minify's output is no larger on {wins}/{len(rows)}")
         for name, r in res[profile].items():
-            if r["all"][0] > r["opt"][0]:
-                print(f"  larger on {name} by {r['all'][0] - r['opt'][0]} bytes")
+            if r["all"] > r["opt"]:
+                print(f"  larger on {name} by {r['all'] - r['opt']} bytes")
     return res
 
 
@@ -104,10 +102,10 @@ def passes(modules):
         rows = list(rows.values())
         print(f"\n== {profile}: growth when a pass is left out; median, in percentage points of the unoptimized module")
         for c in configs:
-            raw, gz = (st.median((r[c][i] - r["all"][i]) / r["none"][i] * 100 for r in rows) for i in (0, 1))
-            smaller = sum(r[c][0] < r["all"][0] for r in rows)
-            changed = sum(r[c][0] != r["all"][0] for r in rows)
-            print(f"{c:18s} {raw:+7.3f}   gzipped {gz:+7.3f}   changes {changed:2d}, smaller without it: {smaller}")
+            growth = st.median((r[c] - r["all"]) / r["none"] * 100 for r in rows)
+            smaller = sum(r[c] < r["all"] for r in rows)
+            changed = sum(r[c] != r["all"] for r in rows)
+            print(f"{c:18s} {growth:+7.3f}   changes {changed:2d}, smaller without it: {smaller}")
     return res
 
 
