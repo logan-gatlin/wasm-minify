@@ -13,11 +13,18 @@
 //! [`wasm_minify::most_used_first`]); `--no-reorder` keeps walrus's order.
 //! `--translate-to-exnref` first rewrites legacy exception handling as
 //! `try_table`/`throw_ref` (see [`wasm_minify::passes::exnref`]).
+//!
+//! It can stand in for `wasm-opt`: it reads and writes the same files (stdin
+//! and stdout included) and ignores the options it doesn't have.
+
+mod wasm_opt;
 
 use anyhow::{Context, Result};
-use clap::Parser;
 use clap::builder::PossibleValuesParser;
-use std::path::PathBuf;
+use clap::{CommandFactory, Parser};
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -29,21 +36,26 @@ use wasm_minify::Pass;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// The size-reducing parts of `wasm-opt -Oz`, as walrus passes.
+///
+/// Can be used in place of `wasm-opt`: options it doesn't have are ignored.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_override_self = true)]
 struct Args {
-    /// Module to shrink.
+    /// Module to shrink; `-` is stdin.
+    #[arg(default_value = "-")]
     input: PathBuf,
-    /// Where to write the result.
+    /// Where to write the result; `-` is stdout. Without it, nothing is
+    /// written.
     #[arg(short, long)]
-    output: PathBuf,
+    output: Option<PathBuf>,
     /// Passes to run, in order, instead of the default pipeline. `none` only
     /// round-trips the module through walrus.
     #[arg(long, value_delimiter = ',', value_parser = pass_names())]
     passes: Option<Vec<String>>,
     /// Rewrite legacy exception handling (`try`, `delegate`, `rethrow`) as
     /// `try_table` and `throw_ref` before the other passes.
-    #[arg(long)]
+    // The aliases are wasm-opt's other names for it.
+    #[arg(long, aliases = ["translate-to-new-eh", "emit-exnref", "experimental-new-eh"])]
     translate_to_exnref: bool,
     /// Keep walrus's function order (largest first).
     #[arg(long)]
@@ -61,7 +73,30 @@ fn pass_names() -> PossibleValuesParser {
     PossibleValuesParser::new(names)
 }
 
+fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    if path == Path::new("-") {
+        let mut wasm = Vec::new();
+        std::io::stdin().read_to_end(&mut wasm)?;
+        Ok(wasm)
+    } else {
+        std::fs::read(path)
+    }
+}
+
+fn write(path: &Path, wasm: &[u8]) -> std::io::Result<()> {
+    if path == Path::new("-") {
+        let mut stdout = std::io::stdout();
+        stdout.write_all(wasm)?;
+        stdout.flush()
+    } else {
+        std::fs::write(path, wasm)
+    }
+}
+
 fn main() -> Result<()> {
+    let mut args = std::env::args_os();
+    let program = args.next().unwrap_or_else(|| "wasm-minify".into());
+    let (known, ignored) = wasm_opt::split_args(&mut Args::command(), args);
     let Args {
         input,
         output,
@@ -69,8 +104,12 @@ fn main() -> Result<()> {
         translate_to_exnref,
         no_reorder,
         quiet,
-    } = Args::parse();
-    let wasm = std::fs::read(&input).with_context(|| format!("reading {}", input.display()))?;
+    } = Args::parse_from(std::iter::once(program).chain(known));
+    if !quiet && !ignored.is_empty() {
+        let ignored = ignored.join(&OsString::from(" "));
+        eprintln!("ignored options: {}", ignored.display());
+    }
+    let wasm = read(&input).with_context(|| format!("reading {}", input.display()))?;
     let mut config = walrus::ModuleConfig::new();
     let reorder = Arc::new([AtomicU64::new(0), AtomicU64::new(0)]);
     if !no_reorder {
@@ -125,6 +164,11 @@ fn main() -> Result<()> {
             (out.len() as f64 / wasm.len() as f64 - 1.0) * 100.0
         );
     }
-    std::fs::write(&output, out).with_context(|| format!("writing {}", output.display()))?;
+    match output {
+        Some(output) => {
+            write(&output, &out).with_context(|| format!("writing {}", output.display()))?;
+        }
+        None => eprintln!("warning: no output file specified, not emitting output"),
+    }
     Ok(())
 }

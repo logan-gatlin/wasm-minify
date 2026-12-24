@@ -38,6 +38,16 @@ target/release/wasm-minify in.wasm -o out.wasm --passes dedupe,inline
 target/release/wasm-minify --help                                    # every option and pass
 ```
 
+### In place of wasm-opt
+
+The CLI also accepts `wasm-opt` command lines, so `worker-build` can use it instead:
+
+```
+export WASM_OPT_BIN=/path/to/wasm-minify
+```
+
+It reads and writes the same files as `wasm-opt` would. Options it doesn't have, such as `-O3` or `--enable-simd`, are ignored and listed on stderr (unless `--quiet` is given), and the default pipeline runs whatever the optimization level. The name section is kept even without `--debuginfo`. Input has to be binary, not text.
+
 As a library:
 
 ```rust
